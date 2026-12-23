@@ -1,93 +1,103 @@
+# Melanopic light exposure patterns and lived experience under permanent daylight-saving time in Türkiye
 
-<!-- README.md is generated from README.Rmd. Please edit that file -->
+[![Scientific Reports](https://img.shields.io/badge/Scientific_Reports-2026-164863)](https://www.nature.com/articles/s41598-026-85286-1)
+[![DOI](https://img.shields.io/badge/DOI-10.1038%2Fs41598--026--85286--1-087F75)](https://doi.org/10.1038/s41598-026-85286-1)
+[![R](https://img.shields.io/badge/R-4.4.1-276DC3)](https://www.r-project.org/)
 
-# Permanent Daylight Saving Time in Türkiye: Personal Light Exposure, Sleep, and Daily Experience
+**[Read the paper](https://www.nature.com/articles/s41598-026-85286-1) · [Download the HTML report](https://github.com/translational-chronobiology-lab/DST_Turkiye/raw/refs/heads/main/DST_Turkiye.html) · [Explore the R code](DST_Turkiye.Rmd) · [Supplementary information](https://www.nature.com/articles/s41598-026-85286-1#Sec13)**
 
-------------------------------------------------------------------------
+How much daylight is available during the morning commute in Türkiye? How does personal light exposure vary across the year, and how do people describe life under a permanent summer clock?
 
-## About the Repository
+We combined astronomical modelling in İzmir and Van with wearable light measurements in İzmir, sleep diaries, repeated ratings of sleepiness and mood, and interviews in western Türkiye. This repository contains the analysis notebook, a rendered report and the additional İzmir data used alongside the public MeLiDos dataset.
 
-This repository contains the R scripts, data files, and supporting
-documentation used for the analysis of personal light exposure, sleep,
-sleepiness, and mood in this study. It is provided to support
-reproducibility, transparency, and further examination of the analyses
-and findings reported in the manuscript.
+## Morning light across Türkiye
 
-------------------------------------------------------------------------
+The table shows the annual average fraction of **06:00–09:00 local time** falling after dawn under each simulated clock policy.
 
-### Dataset Overview
+| Location | Permanent daylight-saving time (UTC+3) | Seasonal clock changes | Permanent standard time (UTC+2) |
+| :--- | ---: | ---: | ---: |
+| İzmir · west | 73% | 87% | 91% |
+| Van · east | 93% | 100% | 100% |
 
-The dataset comprises two main parts:
+In İzmir, the November–March group experienced lower morning geometric mean melanopic equivalent daylight illuminance (EDI), lower morning melanopic dose and less morning time above 250 lx melanopic EDI (TAT250). All three differences survived false discovery rate correction.
 
-**1. First part — MeLiDos data**
+> [!IMPORTANT]
+> Only the astronomical models compare clock policies. All wearable recordings took place under UTC+3. The seasonal comparisons involve different participants and cannot isolate a causal effect of clock policy.
 
-The analyses use secondary data from the **MeLiDos dataset** collected
-in İzmir, Türkiye (38.3°N, 26.6°E), available at
-<https://github.com/MeLiDosProject/DidikogluEtAl_Dataset_2025>. The
-dataset includes data from 17 participants who wore Condor ActLumus
-light loggers, which recorded melanopic equivalent daylight illuminance
-(melanopic EDI) at 10-second intervals. Participants also completed
-morning sleep diaries and repeated momentary assessments of sleepiness
-and mood throughout the day. These data can be accessed through the
-`melidosData` R package at
-<https://melidosproject.github.io/melidosData/>.
+## Explore the study
 
-**2. Second part — New data**
+Download [DST_Turkiye.html](DST_Turkiye.html) using **Download raw file** and open it in a browser. Use the contents panel to jump between sections and expand the folded R code alongside each result. Reading the report requires no R installation.
 
-A second dataset (collected by **Sena Gulsum Akgun**) included 40 newly
-recruited participants from the same location, using the same wearable
-light-monitoring protocol together with daily sleep diaries.
+| Paper | Report section | What to look for |
+| :--- | :--- | :--- |
+| Figure 1 | §4 · Solar cycle models | Dawn and dusk under three clock policies |
+| Figure 2 | §5 · Study descriptions | Geography, recording dates and data completeness |
+| Table 1 and Tables S1–S5 | §§6–7 · Light metrics | Descriptive statistics, mixed models and sensitivity analyses |
+| Figures 3 and S1 | §8 · Light exposure plot | Wrist and near-corneal light profiles |
+| Tables S6–S7 and Figure 4 | §§9–10 · Sleepiness, mood and sleep | Diary outcomes, time-of-day curves and daily TAT250 |
+| Figure S2 and Table S8 | §11 · Qualitative study results | Co-occurrence of coded themes across 17 interviews |
 
-**Light exposure data:**
+The interview analysis uses coded indicators embedded in the notebook. See the article’s supplementary information for selected quotations. Interview transcripts are excluded from this repository.
 
-Raw melanopic equivalent daylight illuminance (melanopic EDI) data were
-cleaned prior to calculation of light-exposure metrics. Values ≥120,000
-lx were considered implausible and recoded as missing. Data were then
-grouped into hourly intervals, and hourly segments with more than 50%
-missing melanopic EDI observations were excluded. Recordings were
-subsequently organised by calendar day, and gaps in the time series were
-regularised to represent complete 24-h periods. Days with more than 20%
-missing melanopic EDI data were excluded from further analysis.
+### Checks for a successful run
 
-> Participants were classified into seasonal groups based on the dates
-> of their available recordings. The April–October group included only
-> participants whose data were collected entirely between 1 April and 25
-> October, whereas the November–March group included only participants
-> whose data were collected entirely between 1 November and 25 March.
-> Participants with recordings during the DST transition windows (26–31
-> March or 26–31 October), or whose recordings spanned both seasonal
-> periods, were excluded to ensure unambiguous group assignment. After
-> applying these criteria, **52 participants** were retained for the
-> seasonal-group analyses.
+| Analysis | Expected sample |
+| :--- | :--- |
+| Seasonal groups | 28 participants in November–March and 24 in April–October |
+| Wrist recordings | 445 participant-days before completeness filtering, 340 retained |
+| Wrist sensitivity analyses | 333 days after non-wear adjustment, 142 days from 41 participants for waking mornings |
+| Near-corneal recordings | 96 days from 16 participants |
+| Sleep diaries | 434 diaries from 52 participants |
 
-------------------------------------------------------------------------
+Sample sizes vary by outcome. Eight of the 12 primary wrist outcomes meet the 5% FDR threshold. In §7, use the **`_normalized`** model results for the paper’s comparisons. These apply the reported log transformations to selected outcomes. The notebook also shows fits on the original scale.
 
-## Analysis Workflow
+## Data sources
 
-All data cleaning, statistical analyses, and generation of `figures` and
-`tables` were performed using the `DST_Turkiye.Rmd` file provided in
-this repository.
+**MeLiDos** · The notebook retrieves the [İzmir dataset](https://github.com/MeLiDosProject/DidikogluEtAl_Dataset_2025) with [melidosData](https://github.com/MeLiDosProject/melidosData) using site code `IZTECH`. It includes wrist and glasses measurements, diaries, momentary assessments, demographics, light exposure behaviour and wear logs. Sixteen participants contributed to the seasonal comparison.
 
-------------------------------------------------------------------------
+**Additional İzmir cohort** · Thirty-six of 40 participants contributed to the seasonal comparison. The four [local inputs](data/) retain the fields used by the notebook. Participant identifiers link records across files.
 
-## About the Data
+| Input | Contents |
+| :--- | :--- |
+| [light_wrist_iztech.RData](data/light_wrist_iztech.RData) | Time-stamped melanopic EDI and photopic illuminance |
+| [demographics_iztech.RData](data/demographics_iztech.RData) | Age, sex and four Light Exposure Behavior Assessment scores |
+| [sleep_diary_iztech.RData](data/sleep_diary_iztech.RData) | Sleep timing, latency, awakenings, wake duration, sleep duration, quality and day type |
+| [wearlog_iztech.RData](data/wearlog_iztech.RData) | Start and end of documented device-off intervals |
 
-`demographics_iztech.RData` contains participant demographic
-information, including age and sex, together with baseline
-health-screening variables. `sleep_diary_iztech.RData` contains daily
-sleep-diary measures, including sleep delay, number of awakenings, awake
-duration, sleep duration, bedtime, wake time, and subjective sleep
-quality. `light_wrist_iztech.RData` contains cleaned wrist-level
-light-monitoring time-series data collected using Condor ActLumus
-devices at 10-s intervals, including melanopic equivalent daylight
-illuminance (melanopic EDI). `light_all.RData` contains the combined
-wrist-level melanopic EDI time-series data from the MeLiDos dataset and
-the newly collected İzmir dataset. `light_glasses.RData` contains
-cleaned near-corneal light-monitoring time-series data from the MeLiDos
-participants who wore glasses-mounted Condor ActLumus devices.
-`light_metrics.RData` contains derived personal light-exposure metrics
-calculated from all available wrist-level measurements, including
-measures of light level, cumulative exposure, duration, timing, and
-related light-exposure characteristics. `light_metrics_glasses.RData`
-contains the corresponding derived light-exposure metrics calculated
-from the near-corneal MeLiDos measurements.
+The analysis uses local time in `Europe/Istanbul`. Each participant’s recordings must fall entirely within 1 November–25 March or 1 April–25 October. The main morning window includes sleep. The waking-morning sensitivity analysis uses diary-defined wakefulness.
+
+## Reproduce the analysis
+
+1. Download and extract the repository or clone it. Open the repository root in a fresh R session with Pandoc available (included in RStudio).
+2. Run the commands below. The first render needs internet access for package installation and MeLiDos downloads. Allow several GB of free memory and disk space.
+3. Open the newly rendered HTML and check the sample sizes above.
+
+```r
+install.packages(c("remotes", "rmarkdown"), repos = "https://cloud.r-project.org")
+remotes::install_github(
+  "MeLiDosProject/melidosData@39b95772e6308c7e486483270bdafffda0ce65a4",
+  upgrade = "never"
+)
+rmarkdown::render("DST_Turkiye.Rmd")
+```
+
+The setup chunk installs missing CRAN packages. On the first run, §3 combines both cohorts and creates `data/DST_cleaned.RData` locally (about 1 GB). Subsequent renders reuse this file. Move it out of `data/` before rebuilding after changes to inputs or preprocessing. Rendering also writes figures and model diagnostics locally. To export additional Word and PNG tables, set `options(dst.export_tables = TRUE)` before rendering with Chrome or Chromium installed.
+
+<details>
+<summary><strong>Software versions and data provenance</strong></summary>
+
+The analysis used R 4.4.1. The article reports LightLogR 0.10.0, suncalc 0.5.1, lme4 1.1-35.5, lmerTest 3.1-3 and performance 0.16.0. The refreshed report used LightLogR 0.10.3, suncalc 0.5.3, lme4 2.0-6, lmerTest 3.2-1, performance 0.17.1 and melidosData 1.0.6. The installed version at rendering does not establish which version created the cached metrics.
+
+The refreshed HTML uses the existing study cache. The original notebook identifies 10 October 2026 as the data reference date. The package commit above pins the client, while the client retrieves data from the upstream repository’s main branch. Updated data or dependencies may change results. See §2 for package versions. The points in Figure 3c–d use random jitter, so their placement can vary across renders.
+
+</details>
+
+## Published tables and figures
+
+See [Table 1](https://www.nature.com/articles/s41598-026-85286-1/tables/1) for the primary wrist models and [Supplementary Material 2](https://www.nature.com/articles/s41598-026-85286-1#Sec13) for Tables S1–S8 and Figures S1–S2. The HTML report includes the quantitative analyses and plots. Table S8 contains selected quotations and is available only in the supplement. Individual clinical histories used to describe the sample are outside the scope of the shared analysis data.
+
+## Citation
+
+Eren, M. C., Celik, M., Akgun, S. G., Gemici, B., Kaptan, S. K., Ozen Dursun, B. & Didikoglu, A. (2026). Melanopic light exposure patterns and lived experience under permanent daylight-saving time in Türkiye. *Scientific Reports*. [https://doi.org/10.1038/s41598-026-85286-1](https://doi.org/10.1038/s41598-026-85286-1)
+
+For reuse of the MeLiDos data, please also consult the [source repository](https://github.com/MeLiDosProject/DidikogluEtAl_Dataset_2025) for attribution and terms.

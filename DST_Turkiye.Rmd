@@ -1,6 +1,6 @@
 ---
 title: >
-  Light Exposure Patterns under Permanent Daylight-Saving Time in Turkiye
+  Melanopic light exposure patterns and lived experience under permanent daylight-saving time in Türkiye
 author:
   - name: "Altug Didikoglu"
 date: "`r format(Sys.Date(), '%d %B %Y')`"
@@ -20,7 +20,7 @@ editor_options:
 
 # Overview
 
-> This document presents a data analysis of the MeLiDos project (https://www.melidos.eu/). The project’s openly shared datasets are publicly available at https://github.com/MeLiDosProject. Türkiye (Izmir) dataset, which includes personal light exposure measurements collected using head-mounted devices and wristbands, is available at https://github.com/MeLiDosProject/DidikogluEtAl_Dataset_2025. The data, preprocessing code, and variable names used in this analysis correspond to the repository versions available as of 16 July 2026. An additional personal light exposure dataset was collected using the same light-logging device, ActLumus Condor wristband. For this newly collected dataset, only the cleaned data corresponding to the version available on 16 July 2026 were included in the analysis.
+> This document presents a data analysis of the MeLiDos project (https://www.melidos.eu/). The project’s openly shared datasets are publicly available at https://github.com/MeLiDosProject. Türkiye (Izmir) dataset, which includes personal light exposure measurements collected using head-mounted devices and wristbands, is available at https://github.com/MeLiDosProject/DidikogluEtAl_Dataset_2025. The data, preprocessing code, and variable names used in this analysis correspond to the repository versions available as of 10 October 2026. An additional personal light exposure dataset was collected using the same light-logging device, ActLumus Condor wristband. For this newly collected dataset, only the cleaned data corresponding to the version available on 10 October 2026 were included in the analysis.
 
 # Project setup
 
@@ -37,10 +37,11 @@ packages <- c(
   "LightLogR","tidyverse","dplyr","lubridate","suncalc","ggplot2","patchwork",
   "sf","rnaturalearth","rnaturalearthdata","purrr",
   "melidosData","gtsummary","gt","lme4","lmerTest", "emmeans","tibble",
-  "broom.mixed","performance","effectsize","data.table"
+  "broom.mixed","performance","effectsize","data.table","ggtext","webshot2"
 )
 
-# Download packages if required 
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+# Download packages if required
 packages[!packages %in% rownames(installed.packages())] |>
   install.packages(dependencies = TRUE)
 
@@ -58,24 +59,31 @@ data.frame(
 )
 rm(packages)
 
-```
-
-# Data
-
-```{r, message=FALSE, warning=FALSE}
-
 # Location info
 tz <-  "Europe/Istanbul"
 coordinates <- c(38.3, 26.6)
 lat <- coordinates[1]
 lon <- coordinates[2]
 
-# Import data
+```
+
+# Data
+
+```{r eval=!file.exists("data/DST_cleaned.RData"), message=FALSE, warning=FALSE, include=TRUE}
+
+# Import data ----------
+
+# MeLiDos data
 sleepdiary    <- load_data("sleepdiaries", site = "IZTECH")
 current       <- load_data("currentconditions", site = "IZTECH")
 demographics  <- load_data("demographics", site = "IZTECH")
-# light  <- load_data("light_wrist", site = "IZTECH")
-# light_glasses  <- load_data("light_glasses", site = "IZTECH")
+leba <- load_data("leba", site = "IZTECH")
+exercise <- load_data("exercisediary", site = "IZTECH")
+light  <- load_data("light_wrist", site = "IZTECH")
+light_glasses  <- load_data("light_glasses", site = "IZTECH")
+wearlog <- load_data("wearlog", site = "IZTECH")
+
+# New data
 load_rdata <- function(path) {
   env <- new.env()
   object_names <- load(path, envir = env)
@@ -83,15 +91,26 @@ load_rdata <- function(path) {
 }
 sleepdiary2   <- load_rdata("data/sleep_diary_iztech.RData")
 demographics2 <- load_rdata("data/demographics_iztech.RData")
-# light2        <- load_rdata("data/light_wrist_iztech.RData")
+light2        <- load_rdata("data/light_wrist_iztech.RData")
+wearlog2        <- load_rdata("data/wearlog_iztech.RData")
 
-# Bind data
-# light_all <- bind_rows(
-#     light  |> select(Id, Datetime, MEDI, LIGHT),
-#     light2 |> select(Id, Datetime, MEDI, LIGHT)
-#   ) |>
-#   arrange(Id, Datetime)
-demographics_all <- bind_rows(
+# Bind and clean data ----------
+
+# Light data
+light_all <- bind_rows(
+    light  |> select(Id, Datetime, MEDI, LIGHT),
+    light2 |> select(Id, Datetime, MEDI, LIGHT)
+    ) |>
+  filter(!is.na(MEDI)) |>
+  arrange(Id, Datetime)
+light_glasses <- light_glasses |>
+  select(Id, Datetime, MEDI, LIGHT,
+         activity = PIMn, temperature = TEMPERATURE) |>
+  filter(!is.na(MEDI)) |>
+  arrange(Id, Datetime)
+
+# Demographics
+demographics <- bind_rows(
     demographics  |> select(Id, age, sex),
     demographics2 |> select(Id, age, sex)
   ) |>
@@ -102,7 +121,43 @@ demographics_all <- bind_rows(
       TRUE                                           ~ NA_character_
     )
   )
-sleepdiary_all <- bind_rows(
+
+# LEBA scores
+leba <- bind_rows(
+  leba |>
+    transmute(
+      Id,
+      LEBA_spending_time_outdoors = leba_f2,
+      LEBA_phone_smartwatch_in_bed = leba_f3,
+      LEBA_light_before_bedtime = leba_f4,
+      LEBA_morning_daytime_light = leba_f5
+    ),
+  demographics2 |>
+    select(
+      Id,
+      LEBA_spending_time_outdoors,
+      LEBA_phone_smartwatch_in_bed,
+      LEBA_light_before_bedtime,
+      LEBA_morning_daytime_light
+    )
+)
+
+# Exercise data
+exercise_glasses <- exercise |>
+  select(Id, Date, exercise = intensity) |>
+  mutate(
+    exercise = case_when(
+      startsWith(as.character(exercise), "None") ~ "none",
+      startsWith(as.character(exercise), "Light") ~ "light",
+      startsWith(as.character(exercise), "Moderate") ~ "moderate",
+      startsWith(as.character(exercise), "Vigorous") ~ "vigorous"
+    ),
+    exercise = factor(exercise,
+                      levels = c("none", "light", "moderate", "vigorous"))
+  )
+
+# Sleep
+sleep <- bind_rows(
   sleepdiary |>
     transmute(
       Id,
@@ -137,169 +192,348 @@ sleepdiary_all <- bind_rows(
       tolower(trimws(as.character(day_type_today))) == "workday"   ~ "work day",
       TRUE ~ NA_character_
     )
-  )|>
+  ) |>
+  mutate(
+    sleep_duration = as.numeric(sleep_duration, units = "hours"),
+    bedtime_h = as.numeric(format(bedtime, "%H")) +
+                as.numeric(format(bedtime, "%M")) / 60 +
+                as.numeric(format(bedtime, "%S")) / 3600,
+    waketime_h = as.numeric(format(waketime, "%H")) +
+                 as.numeric(format(waketime, "%M")) / 60 +
+                 as.numeric(format(waketime, "%S")) / 3600,
+    bedtime_h = ifelse(bedtime_h < 12, bedtime_h, bedtime_h - 24),
+    sleepquality_n = as.numeric(sleepquality)
+  ) |>
   arrange(Id, waketime)
 
-# Clean light data
-# light_all <- light_all |>
-#   mutate(
-#     MEDI = replace(
-#       as.numeric(MEDI),
-#       MEDI >= 120000,
-#       NA_real_
-#     )
-#   ) |>
-#   cut_Datetime(
-#     unit = "1 hour",
-#     group_by = TRUE,
-#     type = "floor"
-#   ) |>
-#   remove_partial_data(
-#     MEDI,
-#     threshold.missing = 0.5
-#   ) |>
-#   ungroup(Datetime.rounded) |>
-#   select(-Datetime.rounded) |>
-#   add_Date_col(group.by = TRUE) |>
-#   gap_handler(full.days = TRUE) |>
-#   remove_partial_data(
-#     MEDI,
-#     threshold.missing = 0.2
-#   ) |>
-#   ungroup(Date) |>
-#   add_photoperiod(
-#     coordinates = coordinates,
-#     Datetime.colname = Datetime
-#   ) |>
-#   arrange(Id, Datetime)
-# save(light_all, file = "data/light_all.Rdata")
-load("data/light_all.Rdata")
+# Prepare sleep-state intervals
+sleepdiary_adj <- sleep |>
+  select(Id, sleep = bedtime, wake = waketime) |>
+  filter(!is.na(sleep), !is.na(wake)) |>
+  pivot_longer(
+    -Id,
+    names_to = "sleep",
+    values_to = "Datetime"
+  ) |>
+  arrange(Id, Datetime) |>
+  group_by(Id) |>
+  sc2interval(
+    Statechange.colname = sleep,
+    starting.state = "wake"
+  ) |>
+  sleep_int2Brown(
+    Brown.day = "wake",
+    Brown.evening = "pre-sleep",
+    Brown.night = "sleep"
+  ) |>
+  mutate(
+    sleep = case_when(
+      is.na(sleep) & State.Brown == "pre-sleep" ~ "wake",
+      .default = sleep
+    )
+  )
 
-# Clean light glasses data
-# light_glasses <- light_glasses |>
-#   mutate(
-#     MEDI = replace(
-#       as.numeric(MEDI),
-#       MEDI >= 120000,
-#       NA_real_
-#     )
-#   ) |>
-#   cut_Datetime(
-#     unit = "1 hour",
-#     group_by = TRUE,
-#     type = "floor"
-#   ) |>
-#   remove_partial_data(
-#     MEDI,
-#     threshold.missing = 0.5
-#   ) |>
-#   ungroup(Datetime.rounded) |>
-#   select(-Datetime.rounded) |>
-#   add_Date_col(group.by = TRUE) |>
-#   gap_handler(full.days = TRUE) |>
-#   remove_partial_data(
-#     MEDI,
-#     threshold.missing = 0.2
-#   ) |>
-#   ungroup(Date) |>
-#   add_photoperiod(
-#     coordinates = coordinates,
-#     Datetime.colname = Datetime
-#   ) |>
-#   arrange(Id, Datetime)
-# save(light_glasses, file = "data/light_glasses.Rdata")
-load("data/light_glasses.Rdata")
+# Prepare momentary assessments
+current_glasses <- current |>
+  select(Id, Datetime, kss, sad, elated, energetic, irritable, angry, anxious) |>
+  mutate(
+    across(c(kss, sad, elated, energetic, irritable, angry, anxious), as.numeric),
+    time = hour(Datetime) + minute(Datetime) / 60
+  )
+
+# Prepare device-wear intervals
+wearlog_adj <- bind_rows(
+    wearlog |>
+      select(Id, start, end, wear = state),
+    wearlog2 |>
+      transmute(
+        Id,
+        start = non_wear_start,
+        end = non_wear_end,
+        wear = "off"
+      )
+  ) |>
+  arrange(Id, start)
+
+# Remove implausibly high light values
+light_all <- light_all |>
+  mutate(
+    MEDI = replace(
+      as.numeric(MEDI),
+      MEDI >= 120000,
+      NA_real_
+    )
+  )
+
+# Add sleep and wear states and remove wake-time non-wear
+light_cleanednonwear <- light_all |>
+  group_by(Id) |>
+  add_states(
+    sleepdiary_adj,
+    start.colname = Interval,
+    end.colname = Interval
+  ) |>
+  add_states(wearlog_adj) |>
+  mutate(
+    MEDI = replace(
+      MEDI,
+      wear %in% "off" &
+        (State.Brown != "sleep" | is.na(State.Brown)),
+      NA_real_
+    )
+  ) |>
+  ungroup() |>
+  arrange(Id, Datetime)
+
+# Clean original light data
+light_clean <- light_all |>
+  group_by(Id) |>
+  cut_Datetime(
+    unit = "1 hour",
+    group_by = TRUE,
+    type = "floor"
+  ) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.5
+  ) |>
+  ungroup(Datetime.rounded) |>
+  select(-Datetime.rounded) |>
+  add_Date_col(group.by = TRUE) |>
+  gap_handler(full.days = TRUE) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.2
+  ) |>
+  ungroup(Date) |>
+  add_photoperiod(
+    coordinates = coordinates,
+    Datetime.colname = Datetime
+  ) |>
+  arrange(Id, Datetime)
+
+# Clean non-wear-adjusted light data
+light_cleanednonwear <- light_cleanednonwear |>
+  group_by(Id) |>
+  cut_Datetime(
+    unit = "1 hour",
+    group_by = TRUE,
+    type = "floor"
+  ) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.5
+  ) |>
+  ungroup(Datetime.rounded) |>
+  select(-Datetime.rounded) |>
+  add_Date_col(group.by = TRUE) |>
+  gap_handler(full.days = TRUE) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.2
+  ) |>
+  ungroup(Date) |>
+  add_photoperiod(
+    coordinates = coordinates,
+    Datetime.colname = Datetime
+  ) |>
+  arrange(Id, Datetime)
+
+# Remove implausibly high light values
+light_glasses <- light_glasses |>
+  mutate(
+    MEDI = replace(
+      as.numeric(MEDI),
+      MEDI >= 120000,
+      NA_real_
+    )
+  )
+
+# Add sleep and wear states and remove wake-time non-wear
+light_glasses_cleanednonwear <- light_glasses |>
+  group_by(Id) |>
+  add_states(
+    sleepdiary_adj,
+    start.colname = Interval,
+    end.colname = Interval
+  ) |>
+  add_states(wearlog_adj) |>
+  mutate(
+    MEDI = replace(
+      MEDI,
+      wear %in% "off" &
+        (State.Brown != "sleep" | is.na(State.Brown)),
+      NA_real_
+    )
+  ) |>
+  ungroup() |>
+  arrange(Id, Datetime)
+
+# Clean original light glasses data
+light_glasses_clean <- light_glasses |>
+  group_by(Id) |>
+  cut_Datetime(
+    unit = "1 hour",
+    group_by = TRUE,
+    type = "floor"
+  ) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.5
+  ) |>
+  ungroup(Datetime.rounded) |>
+  select(-Datetime.rounded) |>
+  add_Date_col(group.by = TRUE) |>
+  gap_handler(full.days = TRUE) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.2
+  ) |>
+  ungroup(Date) |>
+  add_photoperiod(
+    coordinates = coordinates,
+    Datetime.colname = Datetime
+  ) |>
+  arrange(Id, Datetime)
+
+# Clean non-wear-adjusted light glasses data
+light_glasses_cleanednonwear <- light_glasses_cleanednonwear |>
+  group_by(Id) |>
+  cut_Datetime(
+    unit = "1 hour",
+    group_by = TRUE,
+    type = "floor"
+  ) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.5
+  ) |>
+  ungroup(Datetime.rounded) |>
+  select(-Datetime.rounded) |>
+  add_Date_col(group.by = TRUE) |>
+  gap_handler(full.days = TRUE) |>
+  remove_partial_data(
+    MEDI,
+    threshold.missing = 0.2
+  ) |>
+  ungroup(Date) |>
+  add_photoperiod(
+    coordinates = coordinates,
+    Datetime.colname = Datetime
+  ) |>
+  arrange(Id, Datetime)
+
+# Add sleep states to original cleaned light data
+light_clean_state <- light_clean |>
+  select(-any_of(c("sleep", "State.Brown"))) |>
+  group_by(Id) |>
+  add_states(
+    sleepdiary_adj,
+    start.colname = Interval,
+    end.colname = Interval
+  ) |>
+  ungroup()
+
+# Add sleep states to original cleaned light glassess data
+light_glasses_clean_state <- light_glasses_clean |>
+  select(-any_of(c("sleep", "State.Brown"))) |>
+  group_by(Id) |>
+  add_states(
+    sleepdiary_adj,
+    start.colname = Interval,
+    end.colname = Interval
+  ) |>
+  ungroup()
 
 # Calculate light metrics
-# metric_light <-
-#   light_all |> 
-#   group_by(Id, Date) |> 
-#   summarize(
-#     Mean = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
-#     dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
-#     MDER = mean(MEDI / LIGHT, na.rm = TRUE),
-#     duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     timing_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     timing_above_threshold(MEDI, Datetime, "above", 10, na.rm = TRUE, as.df = TRUE),
-#     period_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     .groups = "drop_last"
-#   ) |> 
-#   mutate(MDER = ifelse(abs(MDER) == Inf, NA, MDER))
-# metric_light_morning <-
-#   light_all |> 
-#   filter(hour(Datetime) >= 6 & hour(Datetime) <= 9) |>
-#   group_by(Id, Date) |> 
-#   summarize(
-#     Mean_Morning = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
-#     dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
-#     MDER_Morning = mean(MEDI / LIGHT, na.rm = TRUE),
-#     duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     .groups = "drop_last"
-#   ) |>
-#   rename(duration_above_250_Morning = duration_above_250) |>
-#   rename(dose_Morning = dose) |> 
-#   mutate(MDER_Morning = ifelse(abs(MDER_Morning) == Inf, NA, MDER_Morning))
-# light_metrics <-
-#   metric_light |> 
-#   left_join(metric_light_morning, 
-#             by = c("Id", "Date")) |>
-#   Datetime2Time() |>
-#   mutate(
-#     across(c(where(hms::is_hms), where(is.duration)), 
-#            \(x) as.numeric(x) / 60 / 60)
-#   ) |> 
-#   filter(Mean > 0)
-# save(light_metrics, file = "data/light_metrics.Rdata")
-load("data/light_metrics.Rdata")
+calculate_light_metrics <- function(data) {
 
-# Calculate light glasses metrics
-# metric_light_glasses <-
-#   light_glasses |> 
-#   group_by(Id, Date) |> 
-#   summarize(
-#     Mean = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
-#     dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
-#     MDER = mean(MEDI / LIGHT, na.rm = TRUE),
-#     duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     timing_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     timing_above_threshold(MEDI, Datetime, "above", 10, na.rm = TRUE, as.df = TRUE),
-#     period_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     .groups = "drop_last"
-#   ) |> 
-#   mutate(MDER = ifelse(abs(MDER) == Inf, NA, MDER))
-# metric_light_glasses_morning <-
-#   light_glasses |> 
-#   filter(hour(Datetime) >= 6 & hour(Datetime) <= 9) |>
-#   group_by(Id, Date) |> 
-#   summarize(
-#     Mean_Morning = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
-#     dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
-#     MDER_Morning = mean(MEDI / LIGHT, na.rm = TRUE),
-#     duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
-#     .groups = "drop_last"
-#   ) |>
-#   rename(duration_above_250_Morning = duration_above_250) |>
-#   rename(dose_Morning = dose) |> 
-#   mutate(MDER_Morning = ifelse(abs(MDER_Morning) == Inf, NA, MDER_Morning))
-# light_metrics_glasses <-
-#   metric_light_glasses |> 
-#   left_join(metric_light_glasses_morning, 
-#             by = c("Id", "Date")) |>
-#   Datetime2Time() |>
-#   mutate(
-#     across(c(where(hms::is_hms), where(is.duration)), 
-#            \(x) as.numeric(x) / 60 / 60)
-#   ) |> 
-#   filter(Mean > 0)
-# save(light_metrics_glasses, file = "data/light_metrics_glasses.Rdata")
-load("data/light_metrics_glasses.Rdata")
+  # Overall light metrics
+  metric_light <-
+    data |>
+    group_by(Id, Date) |>
+    summarize(
+      Mean = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
+      dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
+      MDER = mean(MEDI / LIGHT, na.rm = TRUE),
+      duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
+      timing_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
+      timing_above_threshold(MEDI, Datetime, "above", 10, na.rm = TRUE, as.df = TRUE),
+      period_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
+      .groups = "drop_last"
+    ) |>
+    mutate(MDER = ifelse(abs(MDER) == Inf, NA, MDER))
 
-# Define the ID lists (pre and post Spring clock change)
+  # Morning light metrics (06:00-09:00)
+  metric_light_morning <-
+    data |>
+    filter(hour(Datetime) >= 6 & hour(Datetime) < 9) |>
+    group_by(Id, Date) |>
+    summarize(
+      Mean_Morning = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
+      dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
+      MDER_Morning = mean(MEDI / LIGHT, na.rm = TRUE),
+      duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
+      .groups = "drop_last"
+    ) |>
+    rename(
+      duration_above_250_Morning = duration_above_250,
+      dose_Morning = dose
+    ) |>
+    mutate(MDER_Morning = ifelse(abs(MDER_Morning) == Inf, NA, MDER_Morning))
+
+  # Morning light metrics during wake (06:00-09:00)
+  metric_light_morning_wake <-
+    data |>
+    filter(hour(Datetime) >= 6 & hour(Datetime) < 9,
+           State.Brown == "wake") |>
+    group_by(Id, Date) |>
+    summarize(
+      Mean_Morning_Wake = MEDI |> log_zero_inflated() |> mean(na.rm = TRUE) |> exp_zero_inflated(),
+      dose(MEDI, Datetime, na.rm = TRUE, as.df = TRUE),
+      MDER_Morning_Wake = mean(MEDI / LIGHT, na.rm = TRUE),
+      duration_above_threshold(MEDI, Datetime, "above", 250, na.rm = TRUE, as.df = TRUE),
+      .groups = "drop_last"
+    ) |>
+    rename(
+      duration_above_250_Morning_Wake = duration_above_250,
+      dose_Morning_Wake = dose
+    ) |>
+    mutate(MDER_Morning_Wake = ifelse(abs(MDER_Morning_Wake) == Inf, NA, MDER_Morning_Wake))
+
+  # Merge light metrics
+  light_metrics <-
+    metric_light |>
+    left_join(metric_light_morning, by = c("Id", "Date")) |>
+    left_join(metric_light_morning_wake, by = c("Id", "Date")) |>
+    Datetime2Time() |>
+    mutate(
+      across(c(where(hms::is_hms), where(is.duration)),
+             \(x) as.numeric(x) / 60 / 60)
+    ) |>
+    filter(Mean > 0)
+
+  return(light_metrics)
+}
+
+# Original cleaned light metrics
+light_metrics <- calculate_light_metrics(light_clean_state)
+
+# Non-wear-adjusted light metrics
+light_metrics_nonwear <- calculate_light_metrics(light_cleanednonwear)
+
+# Original cleaned light metrics
+light_metrics_glasses <- calculate_light_metrics(light_glasses_clean_state)
+
+# Non-wear-adjusted light metrics
+light_metrics_glasses_nonwear <- calculate_light_metrics(light_glasses_cleanednonwear)
+
+# Define seasonal groups
 id_periods <- light_all |>
   mutate(
-    Date  = as.Date(Datetime),
+    Date = as.Date(Datetime),
     month = month(Date),
-    day   = day(Date)
+    day = day(Date)
   ) |>
   group_by(Id) |>
   summarise(
@@ -318,72 +552,77 @@ id_periods <- light_all |>
       na.rm = TRUE
     ),
     .groups = "drop"
-  )
-post_ids <- id_periods |>
-  filter(has_post_period) |>
-  pull(Id)
-pre_ids <- id_periods |>
-  filter(has_pre_period) |>
-  pull(Id)
+  ) |>
+  mutate(
+    season = case_when(
+      has_pre_period ~ "November-March",
+      has_post_period ~ "April-October"
+    ),
+    season = factor(season, levels = c("November-March", "April-October"))
+  ) |>
+  filter(!is.na(season)) |>
+  select(Id, season)
 
 # Add before/after probable DST spring change date (End of March)
-light_all <- light_all |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
-light_metrics <- light_metrics |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
-light_glasses <- light_glasses |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
-light_metrics_glasses <- light_metrics_glasses |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
-current <- current |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
-sleepdiary_all <- sleepdiary_all |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
-demographics_all <- demographics_all |> 
-  filter(Id %in% c(pre_ids, post_ids)) |> 
-  mutate(season = case_when(
-    Id %in% pre_ids  ~ "November-March",
-    Id %in% post_ids ~ "April-October"
-  ))
+datasets <- c(
+  "demographics",
+  "sleep",
+  "exercise_glasses",
+  "leba",
+  "current_glasses",
+  "light_all",
+  "light_clean",
+  "light_cleanednonwear",
+  "light_glasses",
+  "light_glasses_clean",
+  "light_glasses_cleanednonwear",
+  "light_metrics",
+  "light_metrics_nonwear",
+  "light_metrics_glasses",
+  "light_metrics_glasses_nonwear"
+)
+for (x in datasets) {
+  assign(
+    x,
+    get(x) |>
+      select(-any_of("season")) |>
+      inner_join(id_periods, by = "Id")
+  )
+}
 
-# Keep required objects
+# Keep necessary objects
 keep_objects <- c(
   "coordinates",
-  "current",
-  "demographics_all",
-  "lat",
-  "light_all",
-  "light_glasses",
-  "light_metrics",
-  "light_metrics_glasses",
   "lon",
-  "sleepdiary_all",
-  "tz"
+  "lat",
+  "tz",
+  "id_periods",
+  "demographics",
+  "sleep",
+  "exercise_glasses",
+  "leba",
+  "current_glasses",
+  "light_all",
+  "light_clean",
+  "light_cleanednonwear",
+  "light_glasses",
+  "light_glasses_clean",
+  "light_glasses_cleanednonwear",
+  "light_metrics",
+  "light_metrics_nonwear",
+  "light_metrics_glasses",
+  "light_metrics_glasses_nonwear"
 )
+
+# Check objects exist
+stopifnot(all(keep_objects %in% ls()))
+
+# Save all objects in one file
+save(list = keep_objects,
+     file = "data/DST_cleaned.RData",
+     compress = FALSE)
+
+# Remove unnecessary objects
 rm(list = setdiff(ls(), keep_objects))
 
 ```
@@ -450,12 +689,14 @@ A <- ggplot(sun_times) +
     limits = c(0, 24)
   ) +
   labs(x = "Izmir-Permanent DST (UTC+3)", y = "Hour of day") +
-  theme_minimal() 
+  theme_minimal()
 
-# Biannual shifting (2015) graph - Izmir
-dates <- seq.Date(from = as.Date("2015-01-01"),
-                  to   = as.Date("2015-12-31"),
-                  by   = "day")
+# Biannual clock shifting (2025) - Izmir
+dates <- seq.Date(
+  from = as.Date("2025-01-01"),
+  to = as.Date("2025-12-31"),
+  by = "day"
+)
 sun_times <- getSunlightTimes(
   date = dates,
   lat = lat,
@@ -463,10 +704,14 @@ sun_times <- getSunlightTimes(
   keep = c("dawn", "dusk"),
   tz = tz
 )
-sun_times <- sun_times %>%
+sun_times <- sun_times |>
   mutate(
-    dawn_hour = hour(dawn) + minute(dawn)/60,
-    dusk_hour = hour(dusk) + minute(dusk)/60
+    shift = if_else(
+      date < as.Date("2025-03-30") |
+        date >= as.Date("2025-10-26"), 1, 0
+    ),
+    dawn_hour = hour(dawn) + minute(dawn) / 60 - shift,
+    dusk_hour = hour(dusk) + minute(dusk) / 60 - shift
   )
 red_band <- data.frame(
   xmin = min(sun_times$date) - 1,
@@ -502,7 +747,7 @@ B <- ggplot(sun_times) +
             aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
             fill = "red", alpha = 0.2) +
   scale_x_date(
-    breaks = seq.Date(from = as.Date("2015-01-01"), to = as.Date("2015-12-01"), by = "month"),
+    breaks = seq.Date(from = as.Date("2025-01-01"), to = as.Date("2025-12-01"), by = "month"),
     labels = function(x) substr(format(x, "%b"), 1, 1)
   ) +
   scale_y_continuous(
@@ -510,7 +755,7 @@ B <- ggplot(sun_times) +
     limits = c(0, 24)
   ) +
   labs(x = "Izmir-Biannual Shifting", y = "Hour of day") +
-  theme_minimal()  
+  theme_minimal()
 
 # Permanent SDT (2025) graph - Izmir
 dates <- seq.Date(from = as.Date("2025-01-01"),
@@ -570,7 +815,7 @@ C <- ggplot(sun_times) +
     limits = c(0, 24)
   ) +
   labs(x = "Izmir-Permanent SDT (UTC+2)", y = "Hour of day") +
-  theme_minimal()   
+  theme_minimal()
 
 # Permanent DST (2025) graph - Van
 dates <- seq.Date(from = as.Date("2025-01-01"),
@@ -630,12 +875,14 @@ D <- ggplot(sun_times) +
     limits = c(0, 24)
   ) +
   labs(x = "Van-Permanent DST (UTC+3)", y = "Hour of day") +
-  theme_minimal() 
+  theme_minimal()
 
-# Biannual shifting (2015) graph - Van
-dates <- seq.Date(from = as.Date("2015-01-01"),
-                  to   = as.Date("2015-12-31"),
-                  by   = "day")
+# Biannual shifting (2025) graph - Van
+dates <- seq.Date(
+  from = as.Date("2025-01-01"),
+  to = as.Date("2025-12-31"),
+  by = "day"
+)
 sun_times <- getSunlightTimes(
   date = dates,
   lat = 38.3,
@@ -643,10 +890,14 @@ sun_times <- getSunlightTimes(
   keep = c("dawn", "dusk"),
   tz = tz
 )
-sun_times <- sun_times %>%
+sun_times <- sun_times |>
   mutate(
-    dawn_hour = hour(dawn) + minute(dawn)/60,
-    dusk_hour = hour(dusk) + minute(dusk)/60
+    shift = if_else(
+      date < as.Date("2025-03-30") |
+        date >= as.Date("2025-10-26"), 1, 0
+    ),
+    dawn_hour = hour(dawn) + minute(dawn) / 60 - shift,
+    dusk_hour = hour(dusk) + minute(dusk) / 60 - shift
   )
 red_band <- data.frame(
   xmin = min(sun_times$date) - 1,
@@ -682,7 +933,7 @@ E <- ggplot(sun_times) +
             aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
             fill = "red", alpha = 0.2) +
   scale_x_date(
-    breaks = seq.Date(from = as.Date("2015-01-01"), to = as.Date("2015-12-01"), by = "month"),
+    breaks = seq.Date(from = as.Date("2025-01-01"), to = as.Date("2025-12-01"), by = "month"),
     labels = function(x) substr(format(x, "%b"), 1, 1)
   ) +
   scale_y_continuous(
@@ -690,7 +941,7 @@ E <- ggplot(sun_times) +
     limits = c(0, 24)
   ) +
   labs(x = "Van-Biannual Shifting", y = "Hour of day") +
-  theme_minimal()   
+  theme_minimal()
 
 # Permanent SDT (2025) graph - Van
 dates <- seq.Date(from = as.Date("2025-01-01"),
@@ -750,12 +1001,12 @@ F <- ggplot(sun_times) +
     limits = c(0, 24)
   ) +
   labs(x = "Van-Permanent SDT (UTC+2)", y = "Hour of day") +
-  theme_minimal()   
+  theme_minimal()
 
 # Graph panel
 P_panel <- A + B + C + D + E + F +
-  plot_layout(ncol = 3, guides = "collect") & 
-  plot_annotation(tag_levels = 'A') & 
+  plot_layout(ncol = 3, guides = "collect") &
+  plot_annotation(tag_levels = 'A') &
   theme(
     axis.title.y = element_text(size = 12),
     plot.tag = element_text(face = "bold", size = 14)
@@ -764,7 +1015,7 @@ P_panel
 
 # Save
 ggsave(
-  filename = "Figure-Dawn to dusk.png", 
+  filename = "Figure-Dawn to dusk.png",
   plot = P_panel,
   width = 30,
   height = 25,
@@ -776,7 +1027,10 @@ ggsave(
 
 # Study descriptions
 
-```{r}
+```{r, message=FALSE, warning=FALSE}
+
+# Load cleaned study datasets
+load("data/DST_cleaned.RData")
 
 # Map plot
 world <- ne_countries(scale = "medium", returnclass = "sf")
@@ -840,17 +1094,13 @@ B <- light_all_plot |>
     minor_breaks = monthly_breaks
   ) +
   geom_vline(
-    xintercept = as.POSIXct(
-      c(
-        "2025-03-31 00:00:00",
-        "2025-10-31 00:00:00",
-        "2026-03-31 00:00:00"
-      ),
-      tz = "Europe/Istanbul"
-    ),
-    linetype = "dashed",
-    linewidth = 0.6,
-    color = "black"
+  xintercept = as.POSIXct(
+    c("2025-03-30", "2025-10-26", "2026-03-29"),
+    tz = "Europe/Istanbul"
+  ),
+  linetype = "dashed",
+  linewidth = 0.6,
+  color = "black"
   ) +
   labs(
     x = NULL,
@@ -877,7 +1127,7 @@ P_panel
 
 # Save
 ggsave(
-  filename = "Figure-Map and participant.png", 
+  filename = "Figure-Map and participant.png",
   plot = P_panel,
   width = 30,
   height = 15,
@@ -886,19 +1136,19 @@ ggsave(
 )
 
 # Demographics summary
-demographics_summary <- demographics_all |>
+demographics_summary <- demographics |>
   summarise(
     n = n(),
     n_melidos = sum(startsWith(as.character(Id), "IZTECH"), na.rm = TRUE),
     n_AprilToOctober = sum(season == "April-October", na.rm = TRUE),
-    n_melidos_AprilToOctober = sum(startsWith(as.character(Id), "IZTECH") & 
+    n_melidos_AprilToOctober = sum(startsWith(as.character(Id), "IZTECH") &
                                      season == "April-October", na.rm = TRUE),
     age_mean = mean(age, na.rm = TRUE),
     age_sd = sd(age, na.rm = TRUE),
     female_n = sum(sex == "Female", na.rm = TRUE),
     male_n = sum(sex == "Male", na.rm = TRUE),
     male_percent = 100 * mean(sex == "Male", na.rm = TRUE),
-    female_percent = 100 * mean(sex == "Female", na.rm = TRUE),    
+    female_percent = 100 * mean(sex == "Female", na.rm = TRUE)
   )
 demographics_summary
 
@@ -920,7 +1170,7 @@ nrow(light_metrics_glasses)
 
 # Summary sleep measures valid data per participant
 summary(
-  sleepdiary_all |>
+  sleep |>
   group_by(Id) |>
   summarise(
     n_row = n(),
@@ -931,11 +1181,11 @@ summary(
 )
 
 # Valid sleep days
-nrow(sleepdiary_all)
+nrow(sleep)
 
 # Summary ema measures valid data per participant
 summary(
-  current |>
+  current_glasses |>
   group_by(Id) |>
   summarise(
     n_row = n(),
@@ -946,17 +1196,21 @@ summary(
 )
 
 # Valid ema days
-nrow(current)
+nrow(current_glasses)
+current_glasses |>
+  mutate(Date = as.Date(Datetime, tz = tz)) |>
+  distinct(Id, Date) |>
+  nrow()
 
 # Description of dusk/dawn
-light_all |>
+light_clean |>
   ungroup() |>
+  distinct(Id, Date, .keep_all = TRUE) |>
   summarise(
     dawn_time_mean = mean(hour(dawn) + minute(dawn) / 60, na.rm = TRUE),
     dusk_time_mean = mean(hour(dusk) + minute(dusk) / 60, na.rm = TRUE),
     dawn_time_sd   = sd(hour(dawn) + minute(dawn) / 60, na.rm = TRUE),
     dusk_time_sd   = sd(hour(dusk) + minute(dusk) / 60, na.rm = TRUE),
-
     photoperiod_mean = mean(
       as.numeric(difftime(dusk, dawn, units = "hours")),
       na.rm = TRUE
@@ -970,7 +1224,9 @@ light_all |>
       na.rm = TRUE
     )
   )
-light_all |>
+light_clean |>
+  ungroup() |>
+  distinct(Id, Date, .keep_all = TRUE) |>
   group_by(season) |>
   summarise(
     dawn_time_mean = mean(hour(dawn) + minute(dawn)/60, na.rm = TRUE),
@@ -980,115 +1236,252 @@ light_all |>
     .groups = "drop"
   )
 
+# Cleaned light data gaps
+summary_overview(light_all)
+summary_overview(light_clean)
+summary_overview(light_cleanednonwear)
+summary_overview(light_glasses)
+summary_overview(light_glasses_clean)
+summary_overview(light_glasses_cleanednonwear)
+
+# Participant-days excluded after non-wear adjustment
+light_clean |>
+  distinct(Id, Date) |>
+  anti_join(
+    light_cleanednonwear |> distinct(Id, Date),
+    by = c("Id", "Date")
+  ) |>
+  arrange(Id, Date)
+
+# Compare explicit missing values
+tibble(
+  dataset = c("light_clean", "light_cleanednonwear"),
+  missing_n = c(
+    sum(is.na(light_clean$MEDI)),
+    sum(is.na(light_cleanednonwear$MEDI))
+  ),
+  missing_pct = 100 * c(
+    mean(is.na(light_clean$MEDI)),
+    mean(is.na(light_cleanednonwear$MEDI))
+  )
+)
+
+# Compare data completeness and non-wear adjustment by season
+get_season_summary <- function(data, device, stage) {
+  data |>
+    ungroup() |>
+    group_by(season) |>
+    summarise(
+      days = n_distinct(Id, as.Date(Datetime, tz = tz)),
+      missing_pct = 100 * mean(is.na(MEDI)),
+      .groups = "drop"
+    ) |>
+    mutate(device = device, stage = stage)
+}
+season_completeness <- bind_rows(
+  get_season_summary(light_all, "Wrist", "raw"),
+  get_season_summary(light_clean, "Wrist", "clean"),
+  get_season_summary(light_cleanednonwear, "Wrist", "nonwear"),
+  get_season_summary(light_glasses, "Glasses", "raw"),
+  get_season_summary(light_glasses_clean, "Glasses", "clean"),
+  get_season_summary(light_glasses_cleanednonwear, "Glasses", "nonwear")
+) |>
+  pivot_wider(
+    id_cols = c(device, season),
+    names_from = stage,
+    values_from = c(days, missing_pct),
+    names_glue = "{stage}_{.value}"
+  ) |>
+  mutate(
+    valid_pct = 100 * clean_days / raw_days,
+    nonwear_valid_pct = 100 * nonwear_days / raw_days,
+    days_excluded_nonwear = clean_days - nonwear_days,
+    excluded_nonwear_pct = 100 * days_excluded_nonwear / clean_days
+  ) |>
+  arrange(device, season)
+season_completeness
+
+# Very low daytime light exposure (<1 lx melanopic EDI)
+# During diary-defined wakefulness, sunrise to sunset
+# Non-wear-adjusted wrist data
+# Actual sunrise and sunset for each recording date
+sun_obs <- suncalc::getSunlightTimes(
+  date = sort(unique(as.Date(light_cleanednonwear$Datetime, tz = tz))),
+  lat = lat,
+  lon = lon,
+  keep = c("sunrise", "sunset"),
+  tz = tz
+) |>
+  transmute(
+    Date = as.Date(date),
+    sunrise,
+    sunset
+  )
+# Identify valid awake/daylight measurements
+low_light_day <- light_cleanednonwear |>
+  ungroup() |>
+  mutate(
+    Date = as.Date(Datetime, tz = tz)
+  ) |>
+  semi_join(
+    light_metrics_nonwear |>
+      ungroup() |>
+      mutate(Date = as.Date(Date)) |>
+      distinct(Id, Date),
+    by = c("Id", "Date")
+  ) |>
+  left_join(sun_obs, by = "Date") |>
+  filter(
+    State.Brown %in% c("wake", "pre-sleep"),
+    !is.na(sunrise),
+    !is.na(sunset),
+    Datetime >= sunrise,
+    Datetime < sunset,
+    !is.na(MEDI)
+  ) |>
+  group_by(Id, Date, season) |>
+  summarise(
+    n_valid = n(),
+    n_below_1 = sum(MEDI < 1),
+    pct_below_1 = 100 * n_below_1 / n_valid,
+    .groups = "drop"
+  )
+# Seasonal descriptive summaries
+low_light_season <- low_light_day |>
+  group_by(season) |>
+  summarise(
+    participants = n_distinct(Id),
+    participant_days = n(),
+    valid_samples = sum(n_valid),
+    low_samples = sum(n_below_1),
+    # Proportion of all valid recorded time
+    pct_low_total = 100 * low_samples / valid_samples,
+    # Distribution across participant-days
+    mean_day_pct = mean(pct_below_1),
+    median_day_pct = median(pct_below_1),
+    q25 = as.numeric(quantile(pct_below_1, 0.25)),
+    q75 = as.numeric(quantile(pct_below_1, 0.75)),
+    .groups = "drop"
+  )
+print(low_light_season, width = Inf)
+
 ```
 
 # Light metrics description
 
 ```{r, message=FALSE, warning=FALSE}
 
-# Light metrics description table
-light_metrics_table <- 
-  light_metrics |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  ) |>
-  select(
-    Id, Date,
-    Mean, dose, MDER,
-    mean_timing_above_250,
-    first_timing_above_250,
-    last_timing_above_250,
-    duration_above_250,
-    period_above_250,
-    Mean_Morning,
-    dose_Morning,
-    MDER_Morning,
-    duration_above_250_Morning,
-    season
-  ) |>
-  group_by(season) |>
-  select(-Id, -Date) |>
-  tbl_summary(by = season,
-              statistic = list(all_continuous() ~ "{mean} (±{sd})"),
-              missing = "no",
-              label = list(
-                mean_timing_above_250 = 
-                  "mean timing above 250 lx mel EDI",
-                first_timing_above_250 = 
-                  "first time above 250 lx mel EDI",
-                last_timing_above_250 = 
-                  "last time above 250 lx mel EDI",
-                duration_above_250 = "duration above 250 lx mel EDI",
-                period_above_250 = "length of longest continuous period above 250 lx mel EDI",
-                Mean = "average mel EDI (lx)",
-                dose = "melanopic light exposure (lx·h)",
-                MDER = "melanopic daylight efficacy ratio",
-                Mean_Morning = "average mel EDI (lx) between 06:00 - 09:00",
-                dose_Morning = "melanopic light exposure (lx·h) between 06:00 - 09:00",
-                MDER_Morning = "melanopic daylight efficacy ratio between 06:00 - 09:00",
-                duration_above_250_Morning = "duration above 250 lx mel EDI between 06:00 - 09:00"
-              )
+# Light metric labels
+metric_labels <- list(
+  Mean = "geometric mean melanopic EDI (lx)",
+  dose = "melanopic light exposure (lx·h)",
+  MDER = "melanopic daylight efficacy ratio",
+  first_timing_above_250 = "first time above 250 lx mel EDI",
+  last_timing_above_250 = "last time above 250 lx mel EDI",
+  last_timing_above_10 = "last time above 10 lx mel EDI",
+  duration_above_250 = "duration above 250 lx mel EDI",
+  period_above_250 = "length of longest continuous period above 250 lx mel EDI",
+  Mean_Morning = "geometric mean melanopic EDI (lx) between 06:00 - 09:00",
+  dose_Morning = "melanopic light exposure (lx·h) between 06:00 - 09:00",
+  MDER_Morning = "melanopic daylight efficacy ratio between 06:00 - 09:00",
+  duration_above_250_Morning = "duration above 250 lx mel EDI between 06:00 - 09:00",
+  Mean_Morning_Wake = "geometric mean melanopic EDI (lx) during wake between 06:00 - 09:00",
+  dose_Morning_Wake = "melanopic light exposure (lx·h) during wake between 06:00 - 09:00",
+  MDER_Morning_Wake = "melanopic daylight efficacy ratio during wake between 06:00 - 09:00",
+  duration_above_250_Morning_Wake = "duration above 250 lx mel EDI during wake between 06:00 - 09:00"
+)
+
+# Create and save light metrics description table
+make_light_metrics_table <- function(data, name) {
+  metrics <- names(metric_labels)
+  # Calculate participant-level averages for independent t-tests
+  participant_means <- data |>
+    group_by(Id, season) |>
+    summarise(
+      across(
+        all_of(metrics),
+        \(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+      ),
+      .groups = "drop"
+    )
+  # Welch t-tests comparing seasonal groups
+  test_table <- participant_means |>
+    select(-Id) |>
+    tbl_summary(by = season, missing = "no") |>
+    add_p(test = all_continuous() ~ "t.test")
+  p_values <- test_table$table_body |>
+    filter(row_type == "label") |>
+    select(variable, p.value)
+  # Participant-day descriptive statistics with significance stars
+  gt_tbl <- data |>
+    ungroup() |>
+    select(season, all_of(metrics)) |>
+    tbl_summary(
+      by = season,
+      statistic = list(all_continuous() ~ "{mean} (±{sd})"),
+      missing = "no",
+      label = metric_labels
+    ) |>
+    modify_table_body(
+      ~ .x |>
+        left_join(p_values, by = "variable") |>
+        mutate(
+          label = paste0(
+            label,
+            case_when(
+              !is.na(p.value) & p.value < 0.001 ~ " ***",
+              !is.na(p.value) & p.value < 0.01  ~ " **",
+              !is.na(p.value) & p.value < 0.05  ~ " *",
+              TRUE ~ ""
+            )
+          )
+        )
+    ) |>
+    as_gt() |>
+    tab_footnote(
+      footnote = "Unadjusted two-sided Welch t-tests were performed on participant-level averages across recording days. * p < 0.05; ** p < 0.01; *** p < 0.001.",
+      locations = cells_column_labels(columns = label)
+    )
+  # Save PNG and Word versions
+  if (isTRUE(getOption("dst.export_tables", FALSE))) gtsave(
+    gt_tbl,
+    paste0("Table-Light metrics ", name, " description.png"),
+    vwidth = 1200
   )
+  if (isTRUE(getOption("dst.export_tables", FALSE))) gtsave(
+    gt_tbl,
+    paste0("Table-Light metrics ", name, " description.docx")
+  )
+  return(gt_tbl)
+}
+
+# Wrist metrics
+light_metrics_table <- make_light_metrics_table(
+  light_metrics,
+  "wrist"
+)
 light_metrics_table
 
-# Save
-gt_tbl <- as_gt(light_metrics_table)
-options(
-  chromote.timeout = 60,
-  chromote.headless = "new"
+# Wrist metrics adjusted for non-wear
+light_metrics_nonwear_table <- make_light_metrics_table(
+  light_metrics_nonwear,
+  "wrist nonwear"
 )
-gtsave(gt_tbl, "Table-Light metrics wrist description.png", vwidth = 1200)
-gtsave(gt_tbl, "Table-Light metrics wrist description.docx", vwidth = 1200)
+light_metrics_nonwear_table
 
-# Light metrics description table
-light_metrics_glasses_table <- 
-  light_metrics_glasses |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  ) |>
-  select(
-    Id, Date,
-    Mean, dose, MDER,
-    mean_timing_above_250,
-    first_timing_above_250,
-    last_timing_above_250,
-    duration_above_250,
-    period_above_250,
-    Mean_Morning,
-    dose_Morning,
-    MDER_Morning,
-    duration_above_250_Morning,
-    season
-  ) |>
-  group_by(season) |>
-  select(-Id, -Date) |>
-  tbl_summary(by = season,
-              statistic = list(all_continuous() ~ "{mean} (±{sd})"),
-              missing = "no",
-              label = list(
-                mean_timing_above_250 = 
-                  "mean timing above 250 lx mel EDI",
-                first_timing_above_250 = 
-                  "first time above 250 lx mel EDI",
-                last_timing_above_250 = 
-                  "last time above 250 lx mel EDI",
-                duration_above_250 = "duration above 250 lx mel EDI",
-                period_above_250 = "length of longest continuous period above 250 lx mel EDI",
-                Mean = "average mel EDI (lx)",
-                dose = "melanopic light exposure (lx·h)",
-                MDER = "melanopic daylight efficacy ratio",
-                Mean_Morning = "average mel EDI (lx) between 06:00 - 09:00",
-                dose_Morning = "melanopic light exposure (lx·h) between 06:00 - 09:00",
-                MDER_Morning = "melanopic daylight efficacy ratio between 06:00 - 09:00",
-                duration_above_250_Morning = "duration above 250 lx mel EDI between 06:00 - 09:00"
-              )
-  )
+# Glasses metrics
+light_metrics_glasses_table <- make_light_metrics_table(
+  light_metrics_glasses,
+  "glasses"
+)
 light_metrics_glasses_table
 
-# Save
-gt_tbl <- as_gt(light_metrics_glasses_table)
-gtsave(gt_tbl, "Table-Light metrics glasses description.png", vwidth = 1200)
-gtsave(gt_tbl, "Table-Light metrics glasses description.docx", vwidth = 1200)
+# Glasses metrics adjusted for non-wear
+light_metrics_glasses_nonwear_table <- make_light_metrics_table(
+  light_metrics_glasses_nonwear,
+  "glasses nonwear"
+)
+light_metrics_glasses_nonwear_table
 
 ```
 
@@ -1096,34 +1489,10 @@ gtsave(gt_tbl, "Table-Light metrics glasses description.docx", vwidth = 1200)
 
 ```{r, message=FALSE, warning=FALSE}
 
-# Variable labels
-labels <- c(
-                mean_timing_above_250 = 
-                  "mean timing above 250 lx mel EDI",
-                first_timing_above_250 = 
-                  "first time above 250 lx mel EDI",
-                last_timing_above_250 = 
-                  "last time above 250 lx mel EDI",
-                duration_above_250 = "duration above 250 lx mel EDI",
-                period_above_250 = "length of longest continuous period above 250 lx mel EDI",
-                mean_timing_above_10 = 
-                  "mean timing above 10 lx mel EDI",
-                first_timing_above_10 = 
-                  "first time above 10 lx mel EDI",
-                last_timing_above_10 = 
-                  "last time above 10 lx mel EDI",
-                Mean = "average mel EDI (lx)",
-                dose = "melanopic light exposure (lx·h)",
-                MDER = "melanopic daylight efficacy ratio",
-                Mean_Morning = "average mel EDI (lx) (morning)",
-                dose_Morning = "melanopic light exposure (lx·h) (morning)",
-                MDER_Morning = "melanopic daylight efficacy ratio (morning)",
-                duration_above_250_Morning = "duration above 250 lx mel EDI (morning)",
-  season = "months"
-)
+# Light exposure LMM analyses
 
 # Outcomes to analyse
-outcomes <- c(
+light_outcomes <- c(
   "Mean",
   "Mean_Morning",
   "dose",
@@ -1131,364 +1500,867 @@ outcomes <- c(
   "MDER",
   "MDER_Morning",
   "period_above_250",
-  "mean_timing_above_250",
   "first_timing_above_250",
   "last_timing_above_250",
+  "last_timing_above_10",
   "duration_above_250",
   "duration_above_250_Morning"
 )
 
-# Main LMM function
-extract_lmm_results <- function(data, outcomes, predictor = "season", id_var = "Id") {
-  
-  purrr::map_dfr(outcomes, function(outcome) {
-    
-    formula_obj <- as.formula(
-      paste0(outcome, " ~ ", predictor, " + (1 | ", id_var, ")")
+# Morning exposure during wake only
+morning_wake_outcomes <- c(
+  "Mean_Morning_Wake",
+  "dose_Morning_Wake",
+  "MDER_Morning_Wake",
+  "duration_above_250_Morning_Wake"
+)
+
+# Fit one model and extract its results and diagnostics
+fit_light_lmm <- function(data, outcome) {
+
+  model_data <- data |>
+    ungroup() |>
+    select(Id, season, all_of(outcome)) |>
+    mutate(
+      Id = factor(Id),
+      season = factor(
+        as.character(season),
+        levels = c("November-March", "April-October")
+      )
+    ) |>
+    drop_na()
+
+  fit_warnings <- character()
+
+  # Return missing results if a model cannot be fitted
+  failed_fit <- function(message) {
+    list(
+      model = NULL,
+      results = tibble(
+        outcome = outcome,
+        standardised_beta_coefficient = NA_real_,
+        beta = NA_real_,
+        se = NA_real_,
+        F_value = NA_real_,
+        df1 = NA_real_,
+        df2 = NA_real_,
+        p_value = NA_real_,
+        n_obs = nrow(model_data),
+        n_group = n_distinct(model_data$Id),
+        random_sd_id = NA_real_,
+        random_sd_residual = NA_real_,
+        var_explained_id = NA_real_,
+        partial_eta2 = NA_real_,
+        r2_marginal = NA_real_,
+        r2_conditional = NA_real_
+      ),
+      diagnostics = tibble(
+        outcome = outcome,
+        singular = NA,
+        converged = FALSE,
+        fit_warnings = paste(fit_warnings, collapse = "; "),
+        convergence_messages = message
+      )
     )
-    
-    model <- lmerTest::lmer(formula_obj, data = data, REML = TRUE)
-    
-    # ANOVA table
-    aov_tab <- anova(model) |>
-      as.data.frame() |>
-      tibble::rownames_to_column("predictor_term")
-    
-    pred_row <- aov_tab[aov_tab$predictor_term == predictor, , drop = FALSE]
-    
-    # Random-effect SDs
-    vc <- as.data.frame(VarCorr(model))
-    random_sd_id <- vc$sdcor[vc$grp == id_var][1]
-    random_sd_residual <- vc$sdcor[vc$grp == "Residual"][1]
-    
-    # ICC
-    icc_val <- tryCatch(
-      performance::icc(model)$ICC_adjusted,
-      error = function(e) NA_real_
+  }
+
+  if (
+    n_distinct(model_data$season) < 2 ||
+    n_distinct(model_data$Id) < 2
+  ) {
+    return(failed_fit("Insufficient data for model fitting"))
+  }
+
+  formula_obj <- as.formula(
+    paste0(outcome, " ~ season + (1 | Id)")
+  )
+
+  # Fit model and record warnings
+  model <- tryCatch(
+    withCallingHandlers(
+      lmerTest::lmer(
+        formula_obj,
+        data = model_data,
+        REML = TRUE
+      ),
+      warning = function(w) {
+        fit_warnings <<- c(
+          fit_warnings,
+          conditionMessage(w)
+        )
+        invokeRestart("muffleWarning")
+      }
+    ),
+    error = function(e) e
+  )
+
+  if (inherits(model, "error")) {
+    return(failed_fit(conditionMessage(model)))
+  }
+
+  # Satterthwaite F test
+  aov_tab <- anova(
+    model,
+    ddf = "Satterthwaite"
+  ) |>
+    as.data.frame()
+
+  pred_row <- aov_tab["season", , drop = FALSE]
+
+  F_value <- as.numeric(pred_row$`F value`)
+  df1 <- as.numeric(pred_row$NumDF)
+  df2 <- as.numeric(pred_row$DenDF)
+  p_value <- as.numeric(pred_row$`Pr(>F)`)
+
+  # Fixed-effect coefficient
+  coef_tab <- summary(model)$coefficients
+
+  beta <- as.numeric(
+    coef_tab[2, "Estimate"]
+  )
+
+  se <- as.numeric(
+    coef_tab[2, "Std. Error"]
+  )
+
+  # Standardize outcome, retaining original season coding
+  outcome_sd <- sd(model_data[[outcome]])
+
+  standardised_beta <- if (
+    is.finite(outcome_sd) && outcome_sd > 0
+  ) {
+    beta / outcome_sd
+  } else {
+    NA_real_
+  }
+
+  # Random-effect and residual SDs
+  vc <- as.data.frame(VarCorr(model))
+
+  random_sd_id <- vc$sdcor[
+    vc$grp == "Id"
+  ][1]
+
+  random_sd_residual <- vc$sdcor[
+    vc$grp == "Residual"
+  ][1]
+
+  # ICC
+  icc_val <- random_sd_id^2 /
+    (random_sd_id^2 + random_sd_residual^2)
+
+  # Approximate partial eta squared from the F test
+  partial_eta2 <- (F_value * df1) /
+    (F_value * df1 + df2)
+
+  # Marginal and conditional R squared
+  r2_vals <- tryCatch(
+    suppressWarnings(
+      performance::r2_nakagawa(model)
+    ),
+    error = function(e) NULL
+  )
+
+  r2_marginal <- if (
+    !is.null(r2_vals) &&
+    length(r2_vals$R2_marginal) == 1
+  ) {
+    as.numeric(r2_vals$R2_marginal)
+  } else {
+    NA_real_
+  }
+
+  r2_conditional <- if (
+    !is.null(r2_vals) &&
+    length(r2_vals$R2_conditional) == 1
+  ) {
+    as.numeric(r2_vals$R2_conditional)
+  } else {
+    NA_real_
+  }
+
+  # Singularity and convergence diagnostics
+  singular <- lme4::isSingular(
+    model,
+    tol = 1e-4
+  )
+
+  optimizer_code <- model@optinfo$conv$opt
+  convergence_messages <- model@optinfo$conv$lme4$messages
+
+  converged <- (
+    length(optimizer_code) == 1 &&
+      as.integer(optimizer_code) == 0 &&
+      length(convergence_messages) == 0
+  )
+
+  convergence_text <- paste(
+    convergence_messages,
+    collapse = "; "
+  )
+
+  if (!converged && convergence_text == "") {
+    convergence_text <- paste(
+      "Optimizer code:",
+      paste(optimizer_code, collapse = ", ")
     )
-    
-    # Partial eta squared
-    partial_eta2_val <- tryCatch({
-      eta_tab <- effectsize::eta_squared(model, partial = TRUE) |>
-        as.data.frame()
-      eta_tab$Eta2_partial[eta_tab$Parameter == predictor][1]
-    }, error = function(e) NA_real_)
-    
-    # R2
-    r2_vals <- tryCatch(
-      performance::r2_nakagawa(model),
-      error = function(e) NULL
-    )
-    
-    r2_marginal <- if (!is.null(r2_vals)) r2_vals$R2_marginal else NA_real_
-    r2_conditional <- if (!is.null(r2_vals)) r2_vals$R2_conditional else NA_real_
-    
-    tibble::tibble(
+  }
+
+  list(
+    model = model,
+
+    results = tibble(
       outcome = outcome,
-      predictor = predictor,
-      df1 = pred_row$NumDF[1],
-      df2 = pred_row$DenDF[1],
-      F_value = pred_row$`F value`[1],
-      p_value = pred_row$`Pr(>F)`[1],
+      standardised_beta_coefficient = standardised_beta,
+      beta = beta,
+      se = se,
+      F_value = F_value,
+      df1 = df1,
+      df2 = df2,
+      p_value = p_value,
       n_obs = nobs(model),
-      n_group = dplyr::n_distinct(data[[id_var]]),
+      n_group = n_distinct(model_data$Id),
       random_sd_id = random_sd_id,
       random_sd_residual = random_sd_residual,
       var_explained_id = icc_val,
-      partial_eta2 = partial_eta2_val,
+      partial_eta2 = partial_eta2,
       r2_marginal = r2_marginal,
       r2_conditional = r2_conditional
+    ),
+
+    diagnostics = tibble(
+      outcome = outcome,
+      singular = singular,
+      converged = converged,
+      fit_warnings = paste(
+        unique(fit_warnings),
+        collapse = "; "
+      ),
+      convergence_messages = convergence_text
     )
-  })
+  )
 }
 
-# Run all models
-light_metrics <- light_metrics |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  )
-results_lmm <- extract_lmm_results(
-  data = light_metrics,
-  outcomes = outcomes,
-  predictor = "season",
-  id_var = "Id"
-)
+# Format LMM results as gt table
+table_light_lmm <- function(results, name) {
 
-# Std. coefficient function
-get_std_beta <- function(model, predictor) {
-  std_pars <- parameters::standardize_parameters(model) |>
-    as.data.frame()
-  
-  idx <- grep(predictor, std_pars$Parameter)
-  std_pred <- std_pars[idx, , drop = FALSE]
-  
-  if (nrow(std_pred) == 1) {
-    return(unname(as.numeric(std_pred$Std_Coefficient[1])))
-  } else {
-    return(NA_real_)
+  results |>
+    arrange(p_value) |>
+    mutate(
+      outcome = recode(outcome, !!!metric_labels),
+      F_test = if_else(
+        is.na(F_value),
+        NA_character_,
+        sprintf("%.2f (%.0f, %.1f)", F_value, df1, df2)
+      )
+    ) |>
+    select(
+      outcome,
+      standardised_beta_coefficient,
+      F_test,
+      n_obs,
+      n_group,
+      random_sd_id,
+      random_sd_residual,
+      var_explained_id,
+      partial_eta2,
+      r2_marginal,
+      r2_conditional,
+      p_value,
+      p_fdr
+    ) |>
+    gt() |>
+    fmt_number(
+      columns = c(n_obs, n_group),
+      decimals = 0
+    ) |>
+    fmt_number(
+      columns = c(
+        standardised_beta_coefficient,
+        random_sd_id,
+        random_sd_residual,
+        var_explained_id,
+        partial_eta2,
+        r2_marginal,
+        r2_conditional
+      ),
+      decimals = 3
+    ) |>
+    fmt_scientific(
+      columns = c(p_value, p_fdr),
+      decimals = 2
+    ) |>
+    cols_label(
+      outcome = "Outcome",
+      standardised_beta_coefficient = "Std. beta",
+      F_test = "F (df1, df2)",
+      n_obs = "N obs.",
+      n_group = "N part.",
+      random_sd_id = "SD (Id)",
+      random_sd_residual = "SD (Res.)",
+      var_explained_id = "ICC (Id)",
+      partial_eta2 = "Partial η²",
+      r2_marginal = "R² marg.",
+      r2_conditional = "R² cond.",
+      p_value = "p",
+      p_fdr = "p (FDR)"
+    ) |>
+    cols_align(
+      align = "center",
+      columns = everything()
+    ) |>
+    cols_align(
+      align = "left",
+      columns = outcome
+    ) |>
+    tab_header(
+      title = md(
+        paste0("**Seasonal comparison: ", name, "**")
+      ),
+      subtitle = "Linear mixed-effects model results"
+    ) |>
+    tab_footnote(
+      footnote = paste(
+        "Models: outcome ~ season + (1 | Id).",
+        "Reference: November-March.",
+        "Positive standardized coefficients indicate",
+        "higher values in April-October."
+      ),
+      locations = cells_column_labels(
+        columns = standardised_beta_coefficient
+      )
+    ) |>
+    tab_footnote(
+      footnote = paste(
+        "F statistics with numerator and denominator",
+        "degrees of freedom from Satterthwaite approximation."
+      ),
+      locations = cells_column_labels(
+        columns = F_test
+      )
+    ) |>
+    tab_footnote(
+      footnote = paste(
+        "Benjamini-Hochberg FDR adjustment across",
+        "the outcomes reported in this table."
+      ),
+      locations = cells_column_labels(
+        columns = p_fdr
+      )
+    ) |>
+    tab_source_note(
+      source_note = paste(
+        "Std. beta = season coefficient / observed outcome SD.",
+        "Partial η² = (F × df1) / (F × df1 + df2),",
+        "an approximate effect size based on the F test.",
+        "Significance is determined using FDR-adjusted p values."
+      )
+    ) |>
+    tab_style(
+      style = cell_text(weight = "bold"),
+      locations = cells_body(
+        rows = !is.na(p_fdr) & p_fdr < 0.05
+      )
+    ) |>
+    tab_options(
+      table.font.size = px(11),
+      data_row.padding = px(2),
+      heading.padding = px(2)
+    )
+}
+
+# Save residual and random-effect diagnostic plots
+save_light_diagnostics <- function(models, name, output_dir = ".") {
+
+  valid_models <- models[
+    !vapply(models, is.null, logical(1))
+  ]
+
+  if (length(valid_models) == 0) {
+    return(invisible(NULL))
+  }
+
+  grDevices::pdf(
+    file.path(
+      output_dir,
+      paste0("Diagnostics-Light metrics ", name, ".pdf")
+    ),
+    width = 14,
+    height = 5,
+    onefile = TRUE
+  )
+
+  on.exit(grDevices::dev.off(), add = TRUE)
+
+  for (outcome in names(valid_models)) {
+
+    model <- valid_models[[outcome]]
+
+    diag_data <- tibble(
+      fitted = fitted(model),
+      residual = residuals(model)
+    )
+
+    random_effects <- tibble(
+      random_intercept = lme4::ranef(model)$Id[[1]]
+    )
+
+    # Residuals versus fitted values
+    A <- ggplot(
+      diag_data,
+      aes(x = fitted, y = residual)
+    ) +
+      geom_point(alpha = 0.35, size = 0.7) +
+      geom_smooth(method = "loess", se = FALSE) +
+      geom_hline(
+        yintercept = 0,
+        linetype = "dashed"
+      ) +
+      labs(
+        title = "Residuals vs fitted",
+        x = "Fitted values",
+        y = "Residuals"
+      ) +
+      theme_minimal()
+
+    # Residual normality
+    B <- ggplot(
+      diag_data,
+      aes(sample = residual)
+    ) +
+      stat_qq(alpha = 0.5) +
+      stat_qq_line() +
+      labs(
+        title = "Residual Q-Q plot",
+        x = "Theoretical quantiles",
+        y = "Sample quantiles"
+      ) +
+      theme_minimal()
+
+    # Random-intercept normality
+    C <- ggplot(
+      random_effects,
+      aes(sample = random_intercept)
+    ) +
+      stat_qq(alpha = 0.5) +
+      stat_qq_line() +
+      labs(
+        title = "Participant random intercepts",
+        x = "Theoretical quantiles",
+        y = "Sample quantiles"
+      ) +
+      theme_minimal()
+
+    print(
+      (A | B | C) +
+        plot_annotation(
+          title = paste(name, "-", outcome)
+        )
+    )
   }
 }
 
-# Add standardized beta manually with another plain loop
-std_beta <- numeric(length(outcomes))
-for (i in seq_along(outcomes)) {
-  outcome <- outcomes[i]
-  model <- lmerTest::lmer(
-    as.formula(paste0(outcome, " ~ season + (1 | Id)")),
-    data = light_metrics,
-    REML = TRUE
+# Run models, create tables, and save results
+run_light_lmm <- function(
+    data,
+    outcomes,
+    name,
+    output_dir = "."
+) {
+
+  dir.create(
+    output_dir,
+    showWarnings = FALSE,
+    recursive = TRUE
   )
-  std_beta[i] <- get_std_beta(model, "season")
-}
-results_lmm$standardised_beta_coefficient <- std_beta
 
-# FDR adjusted p-value
-results_lmm$p_value <- p.adjust(results_lmm$p_value, method = "fdr")
+  # Fit every outcome once
+  fits <- purrr::map(
+    outcomes,
+    \(x) fit_light_lmm(data, x)
+  )
 
-# Result table order
-results_lmm <- results_lmm[, c(
-  "outcome",
-  "standardised_beta_coefficient",
-  "n_obs",
-  "n_group",
-  "random_sd_id",
-  "random_sd_residual",
-  "var_explained_id",
-  "partial_eta2",
-  "r2_marginal",
-  "r2_conditional",
-  "p_value"
-)]
+  names(fits) <- outcomes
 
-# Results table gt
-table_lmm_results <- function(results_object, title, subtitle, labels) {
-  results_object |>
-    arrange(p_value) |>
+  # Extract model results
+  results <- purrr::map_dfr(
+    fits,
+    "results"
+  ) |>
     mutate(
-      outcome = recode(outcome, !!!labels)
-    ) |>
-    gt() |>
-    fmt_number(
-      columns = c(n_obs, n_group),
-      decimals = 1
-    ) |>
-    fmt_number(
-      columns = c(
-        standardised_beta_coefficient,
-        random_sd_id,
-        random_sd_residual,
-        var_explained_id,
-        partial_eta2,
-        r2_marginal,
-        r2_conditional
-      ),
-      decimals = 3
-    ) |>
-    fmt_scientific(
-      columns = p_value,
-      decimals = 2
-    ) |>
-    cols_label(
-      outcome = "Outcome",
-      standardised_beta_coefficient = "Standardised beta",
-      n_obs = "N observations",
-      n_group = "N participants",
-      random_sd_id = "SD (Id)",
-      random_sd_residual = "SD (Residual)",
-      var_explained_id = "ICC (Id)",
-      partial_eta2 = "Partial Eta²",
-      r2_marginal = "R² marginal",
-      r2_conditional = "R² conditional",
-      p_value = "p value"
-    ) |>
-    cols_align(
-      align = "center",
-      columns = everything()
-    ) |>
-    tab_header(
-      title = title,
-      subtitle = subtitle
-    ) |>
-    tab_footnote(
-      footnote = "Morning exposure values are calculated between 6 and 9 a.m.",
-      locations = cells_column_labels(columns = outcome)
-    ) |>
-    tab_footnote(
-      footnote = "Reference category: November - March",
-      locations = cells_column_labels(columns = standardised_beta_coefficient)
-    ) |>
-    tab_footnote(
-      footnote = "Ligth exposure metrics [wrist] ~ Time policy + (1 | Id).",
-      locations = cells_title(groups = "subtitle")
-    ) |>
-    tab_footnote(
-      footnote = "p values are adjusted for multiple testing using the false discovery rate (FDR) method.",
-      locations = cells_column_labels(columns = p_value)
-    ) |>
-    tab_style(
-      style = cell_text(weight = "bold"),
-      locations = cells_body(rows = p_value < 0.05)
-    ) |>
-    tab_options(
-      table.font.size = "small"
+      p_fdr = p.adjust(
+        p_value,
+        method = "BH"
+      )
+    )
+
+  # Extract diagnostic status
+  diagnostics <- purrr::map_dfr(
+    fits,
+    "diagnostics"
+  )
+
+  # Keep original table titles
+  is_normalized <- grepl("_normalized$", name)
+
+  display_name <- name |>
+    sub("_normalized$", "", x = _) |>
+    gsub("_", " ", x = _)
+
+  # Create formatted table
+  gt_tbl <- table_light_lmm(
+    results,
+    display_name
+  )
+
+  # Add footnote only to log10-transformed variables
+  if (is_normalized) {
+
+    transformed_vars <- intersect(
+      names(log_offsets),
+      outcomes
+    )
+
+    transformed_labels <- unname(
+      unlist(
+        metric_labels[transformed_vars],
+        use.names = FALSE
+      )
+    )
+
+    gt_tbl <- gt_tbl |>
+      gt::tab_footnote(
+        footnote = paste(
+          "Marked outcomes were log10-transformed before model fitting.",
+          "An offset of 0.1 lx was used for melanopic EDI,",
+          "0.1 lx·h for light dose, and 0.01 h for the",
+          "longest continuous period above 250 lx melanopic EDI."
+        ),
+        locations = gt::cells_body(
+          columns = outcome,
+          rows = outcome %in% transformed_labels
+        )
+      )
+  }
+
+  # Save formatted table
+  if (isTRUE(getOption("dst.export_tables", FALSE))) gtsave(
+    gt_tbl,
+    file.path(
+      output_dir,
+      paste0("Table-Light metrics ", name, " comparisons.png")
+    ),
+    vwidth = 1600,
+    zoom = 3,
+    expand = 10
+  )
+
+  if (isTRUE(getOption("dst.export_tables", FALSE))) gtsave(
+    gt_tbl,
+    file.path(
+      output_dir,
+      paste0("Table-Light metrics ", name, " comparisons.docx")
+    )
+  )
+
+  # Save numerical results
+  write.csv(
+    results,
+    file.path(
+      output_dir,
+      paste0("Results-Light metrics ", name, ".csv")
+    ),
+    row.names = FALSE
+  )
+
+  # Save diagnostic status
+  write.csv(
+    diagnostics,
+    file.path(
+      output_dir,
+      paste0("Diagnostics-Light metrics ", name, ".csv")
+    ),
+    row.names = FALSE
+  )
+
+  # Save model diagnostic plots
+  models <- purrr::map(
+    fits,
+    "model"
+  )
+
+  save_light_diagnostics(
+    models,
+    name,
+    output_dir
+  )
+
+  return(
+    list(
+      results = results,
+      diagnostics = diagnostics,
+      models = models,
+      table = gt_tbl
+    )
+  )
+}
+
+# 1. Wrist
+lmm_wrist <- run_light_lmm(
+  light_metrics,
+  light_outcomes,
+  "wrist",
+  output_dir = "results_wrist"
+)
+
+# 2. Glasses
+lmm_glasses <- run_light_lmm(
+  light_metrics_glasses,
+  light_outcomes,
+  "glasses",
+  output_dir = "results_glasses"
+)
+
+# 3. Wrist adjusted for documented non-wear
+lmm_wrist_nonwear <- run_light_lmm(
+  light_metrics_nonwear,
+  light_outcomes,
+  "wrist nonwear",
+  output_dir = "results_wrist_nonwear"
+)
+
+# 4. Glasses adjusted for documented non-wear
+lmm_glasses_nonwear <- run_light_lmm(
+  light_metrics_glasses_nonwear,
+  light_outcomes,
+  "glasses nonwear",
+  output_dir = "results_glasses_nonwear"
+)
+
+# 5. Wrist morning exposure during wake
+lmm_wrist_morning_wake <- run_light_lmm(
+  light_metrics,
+  morning_wake_outcomes,
+  "wrist morning wake",
+  output_dir = "results_wrist_morning_wake"
+)
+
+# 6. Glasses morning exposure during wake
+lmm_glasses_morning_wake <- run_light_lmm(
+  light_metrics_glasses,
+  morning_wake_outcomes,
+  "glasses morning wake",
+  output_dir = "results_glasses_morning_wake"
+)
+
+
+# Display primary tables
+lmm_wrist$table
+lmm_glasses$table
+lmm_wrist_nonwear$table
+lmm_glasses_nonwear$table
+lmm_wrist_morning_wake$table
+lmm_glasses_morning_wake$table
+
+# Review diagnostic status across the six analyses
+bind_rows(
+  lmm_wrist$diagnostics |> mutate(dataset = "Wrist"),
+  lmm_glasses$diagnostics |> mutate(dataset = "Glasses"),
+  lmm_wrist_nonwear$diagnostics |> mutate(dataset = "Wrist nonwear"),
+  lmm_glasses_nonwear$diagnostics |> mutate(dataset = "Glasses nonwear"),
+  lmm_wrist_morning_wake$diagnostics |> mutate(dataset = "Wrist morning wake"),
+  lmm_glasses_morning_wake$diagnostics |> mutate(dataset = "Glasses morning wake")
+) |>
+  select(
+    dataset,
+    outcome,
+    singular,
+    converged,
+    convergence_messages,
+    fit_warnings
+  )
+
+# Log10-transformed sensitivity analyses ----------
+
+# Variables selected for log10-transformed models
+log_offsets <- c(
+  Mean = 0.1,
+  Mean_Morning = 0.1,
+  dose = 0.1,
+  dose_Morning = 0.1,
+  period_above_250 = 0.01,
+  Mean_Morning_Wake = 0.1,
+  dose_Morning_Wake = 0.1
+)
+
+# Apply log10 transformation to selected outcomes
+log_transform_light <- function(data) {
+
+  variables <- intersect(names(log_offsets), names(data))
+
+  stopifnot(all(vapply(
+    data[variables],
+    \(x) all(is.na(x) | x >= 0),
+    logical(1)
+  )))
+
+  data |>
+    ungroup() |>
+    mutate(
+      across(
+        all_of(variables),
+        \(x) log10(x + log_offsets[[cur_column()]])
+      )
     )
 }
 
-gt_lmm_results <- table_lmm_results(
-  results_object = results_lmm,
-  title = md(
-    "**Comparison of personal light exposure between November-March and April-October periods**"
-  ),
-  subtitle = "Linear mixed model results",
-  labels = labels
+# Prepare transformed datasets
+light_metrics_log <- log_transform_light(light_metrics)
+light_metrics_glasses_log <- log_transform_light(
+  light_metrics_glasses
+)
+light_metrics_nonwear_log <- log_transform_light(
+  light_metrics_nonwear
+)
+light_metrics_glasses_nonwear_log <- log_transform_light(
+  light_metrics_glasses_nonwear
 )
 
-gt_lmm_results
-
-# Save
-gt_lmm_results <- gt_lmm_results |>
-  gt::tab_options(
-    table.font.size = 8,
-    data_row.padding = gt::px(2),
-    heading.padding = gt::px(2)
-  )
-gtsave(gt_lmm_results, "Table-Light metrics wrist comparisons.png", vwidth = 1200)
-gtsave(gt_lmm_results, "Table-Light metrics wrist comparisons.docx", vwidth = 1200)
-
-# Run all models for glasses
-light_metrics_glasses <- light_metrics_glasses |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  )
-results_lmm <- extract_lmm_results(
-  data = light_metrics_glasses,
-  outcomes = outcomes,
-  predictor = "season",
-  id_var = "Id"
+# 1. Wrist - log10 transformed
+lmm_wrist_normalized <- run_light_lmm(
+  light_metrics_log,
+  light_outcomes,
+  "wrist_normalized",
+  output_dir = "results_wrist_normalized"
 )
 
-# Add standardized beta manually with another plain loop
-std_beta <- numeric(length(outcomes))
-for (i in seq_along(outcomes)) {
-  outcome <- outcomes[i]
-  model <- lmerTest::lmer(
-    as.formula(paste0(outcome, " ~ season + (1 | Id)")),
-    data = light_metrics,
-    REML = TRUE
+# 2. Glasses - log10 transformed
+lmm_glasses_normalized <- run_light_lmm(
+  light_metrics_glasses_log,
+  light_outcomes,
+  "glasses_normalized",
+  output_dir = "results_glasses_normalized"
+)
+
+# 3. Wrist non-wear - log10 transformed
+lmm_wrist_nonwear_normalized <- run_light_lmm(
+  light_metrics_nonwear_log,
+  light_outcomes,
+  "wrist_nonwear_normalized",
+  output_dir = "results_wrist_nonwear_normalized"
+)
+
+# 4. Glasses non-wear - log10 transformed
+lmm_glasses_nonwear_normalized <- run_light_lmm(
+  light_metrics_glasses_nonwear_log,
+  light_outcomes,
+  "glasses_nonwear_normalized",
+  output_dir = "results_glasses_nonwear_normalized"
+)
+
+# 5. Wrist morning wake - log10 transformed
+lmm_wrist_morning_wake_normalized <- run_light_lmm(
+  light_metrics_log,
+  morning_wake_outcomes,
+  "wrist_morning_wake_normalized",
+  output_dir = "results_wrist_morning_wake_normalized"
+)
+
+# 6. Glasses morning wake - log10 transformed
+lmm_glasses_morning_wake_normalized <- run_light_lmm(
+  light_metrics_glasses_log,
+  morning_wake_outcomes,
+  "glasses_morning_wake_normalized",
+  output_dir = "results_glasses_morning_wake_normalized"
+)
+
+
+# Review normalized model results
+lmm_wrist_normalized$table
+lmm_glasses_normalized$table
+lmm_wrist_nonwear_normalized$table
+lmm_glasses_nonwear_normalized$table
+lmm_wrist_morning_wake_normalized$table
+lmm_glasses_morning_wake_normalized$table
+
+
+# Review normalized model diagnostics
+bind_rows(
+  lmm_wrist_normalized$diagnostics |>
+    mutate(dataset = "Wrist"),
+  lmm_glasses_normalized$diagnostics |>
+    mutate(dataset = "Glasses"),
+  lmm_wrist_nonwear_normalized$diagnostics |>
+    mutate(dataset = "Wrist nonwear"),
+  lmm_glasses_nonwear_normalized$diagnostics |>
+    mutate(dataset = "Glasses nonwear"),
+  lmm_wrist_morning_wake_normalized$diagnostics |>
+    mutate(dataset = "Wrist morning wake"),
+  lmm_glasses_morning_wake_normalized$diagnostics |>
+    mutate(dataset = "Glasses morning wake")
+) |>
+  select(
+    dataset,
+    outcome,
+    singular,
+    converged,
+    convergence_messages,
+    fit_warnings
   )
-  std_beta[i] <- get_std_beta(model, "season")
-}
-results_lmm$standardised_beta_coefficient <- std_beta
 
-# Result table order
-results_lmm <- results_lmm[, c(
-  "outcome",
-  "standardised_beta_coefficient",
-  "n_obs",
-  "n_group",
-  "random_sd_id",
-  "random_sd_residual",
-  "var_explained_id",
-  "partial_eta2",
-  "r2_marginal",
-  "r2_conditional",
-  "p_value"
-)]
-
-# Results table gt
-table_lmm_results <- function(results_object, title, subtitle, labels) {
-  results_object |>
-    arrange(p_value) |>
-    mutate(
-      outcome = recode(outcome, !!!labels)
-    ) |>
-    gt() |>
-    fmt_number(
-      columns = c(n_obs, n_group),
-      decimals = 1
-    ) |>
-    fmt_number(
-      columns = c(
-        standardised_beta_coefficient,
-        random_sd_id,
-        random_sd_residual,
-        var_explained_id,
-        partial_eta2,
-        r2_marginal,
-        r2_conditional
-      ),
-      decimals = 3
-    ) |>
-    fmt_scientific(
-      columns = p_value,
-      decimals = 2
-    ) |>
-    cols_label(
-      outcome = "Outcome",
-      standardised_beta_coefficient = "Standardised beta",
-      n_obs = "N observations",
-      n_group = "N participants",
-      random_sd_id = "SD (Id)",
-      random_sd_residual = "SD (Residual)",
-      var_explained_id = "ICC (Id)",
-      partial_eta2 = "Partial Eta²",
-      r2_marginal = "R² marginal",
-      r2_conditional = "R² conditional",
-      p_value = "p value"
-    ) |>
-    cols_align(
-      align = "center",
-      columns = everything()
-    ) |>
-    tab_header(
-      title = title,
-      subtitle = subtitle
-    ) |>
-    tab_footnote(
-      footnote = "Morning exposure values are calculated between 6 and 9 a.m.",
-      locations = cells_column_labels(columns = outcome)
-    ) |>
-    tab_footnote(
-      footnote = "Reference category: November - March",
-      locations = cells_column_labels(columns = standardised_beta_coefficient)
-    ) |>
-    tab_footnote(
-      footnote = "Ligth exposure metrics [glasses] ~ Time policy + (1 | Id).",
-      locations = cells_title(groups = "subtitle")
-    ) |>
-    tab_footnote(
-      footnote = "p values are not adjusted for multiple testing.",
-      locations = cells_column_labels(columns = p_value)
-    ) |>
-    tab_style(
-      style = cell_text(weight = "bold"),
-      locations = cells_body(rows = p_value < 0.05)
-    ) |>
-    tab_options(
-      table.font.size = "small"
+# Shapiro-Wilk residual normality diagnostics
+check_shapiro <- function(models, analysis_name) {
+  purrr::imap_dfr(models, function(model, outcome) {
+    if (is.null(model)) {
+      return(tibble(
+        analysis = analysis_name,
+        outcome = outcome,
+        n = NA_integer_,
+        W = NA_real_,
+        p_value = NA_real_
+      ))
+    }
+    r <- residuals(model)
+    r <- r[is.finite(r)]
+    if (length(r) < 3 || length(r) > 5000 ||
+        sd(r) == 0) {
+      return(tibble(
+        analysis = analysis_name,
+        outcome = outcome,
+        n = length(r),
+        W = NA_real_,
+        p_value = NA_real_
+      ))
+    }
+    sw <- shapiro.test(r)
+    tibble(
+      analysis = analysis_name,
+      outcome = outcome,
+      n = length(r),
+      W = unname(sw$statistic),
+      p_value = sw$p.value
     )
+  })
 }
-
-gt_lmm_results <- table_lmm_results(
-  results_object = results_lmm,
-  title = md(
-    "**Comparison of personal light exposure between November-March and April-October periods**"
+shapiro_results <- bind_rows(
+  check_shapiro(
+    lmm_wrist_normalized$models,
+    "Wrist primary"
   ),
-  subtitle = "Linear mixed model results",
-  labels = labels
-)
-
-gt_lmm_results
-
-# Save
-gt_lmm_results <- gt_lmm_results |>
-  gt::tab_options(
-    table.font.size = 8,
-    data_row.padding = gt::px(2),
-    heading.padding = gt::px(2)
+  check_shapiro(
+    lmm_wrist_nonwear_normalized$models,
+    "Wrist non-wear"
+  ),
+  check_shapiro(
+    lmm_glasses_normalized$models,
+    "Glasses"
+  ),
+  check_shapiro(
+    lmm_wrist_morning_wake_normalized$models,
+    "Morning waking"
   )
-gtsave(gt_lmm_results, "Table-Light metrics glasses comparisons.png", vwidth = 1200)
-gtsave(gt_lmm_results, "Table-Light metrics glasses comparisons.docx", vwidth = 1200)
+)
+print(shapiro_results, n = Inf, width = Inf)
 
 ```
 
@@ -1498,9 +2370,9 @@ gtsave(gt_lmm_results, "Table-Light metrics glasses comparisons.docx", vwidth = 
 
 # Before March
 A <-
-  light_all[light_all$season=="November-March",] |> 
-  ungroup() |> 
-  select(Datetime, MEDI) |> 
+  light_clean[light_clean$season=="November-March",] |>
+  ungroup() |>
+  select(Datetime, MEDI) |>
   aggregate_Date(
     unit = "10 mins",
     numeric.handler = \(x) median(x, na.rm = TRUE),
@@ -1508,14 +2380,14 @@ A <-
     upper50 = quantile(MEDI, 0.75, na.rm = TRUE),
     lower50 = quantile(MEDI, 0.25, na.rm = TRUE),
     lower95= quantile(MEDI, 0.025, na.rm = TRUE)
-  ) |> 
-  add_photoperiod(coordinates) |> 
-  gg_doubleplot(geom = "blank", 
-                facetting = FALSE, 
+  ) |>
+  add_photoperiod(coordinates) |>
+  gg_doubleplot(geom = "blank",
+                facetting = FALSE,
                 jco_col = FALSE,
                 x.axis.label = "Local time (HH:MM), November - March",
                 y.axis.label = "Melanopic EDI (lx)"
-  ) |> 
+  ) |>
   gg_photoperiod() +
   geom_ribbon(aes(ymin = lower95, ymax = upper95), fill = "#332288", alpha = 0.4) +
   geom_ribbon(aes(ymin = lower50, ymax = upper50), fill = "#332288", alpha = 0.4) +
@@ -1525,9 +2397,9 @@ A <-
 
 # After March
 B <-
-  light_all[light_all$season=="April-October",] |> 
-  ungroup() |> 
-  select(Datetime, MEDI) |> 
+  light_clean[light_clean$season=="April-October",] |>
+  ungroup() |>
+  select(Datetime, MEDI) |>
   aggregate_Date(
     unit = "10 mins",
     numeric.handler = \(x) median(x, na.rm = TRUE),
@@ -1535,14 +2407,14 @@ B <-
     upper50 = quantile(MEDI, 0.75, na.rm = TRUE),
     lower50 = quantile(MEDI, 0.25, na.rm = TRUE),
     lower95= quantile(MEDI, 0.025, na.rm = TRUE)
-  ) |> 
-  add_photoperiod(coordinates) |> 
-  gg_doubleplot(geom = "blank", 
-                facetting = FALSE, 
+  ) |>
+  add_photoperiod(coordinates) |>
+  gg_doubleplot(geom = "blank",
+                facetting = FALSE,
                 jco_col = FALSE,
                 x.axis.label = "Local time (HH:MM), April - October",
                 y.axis.label = "Melanopic EDI (lx)"
-  ) |> 
+  ) |>
   gg_photoperiod() +
   geom_ribbon(aes(ymin = lower95, ymax = upper95), fill = "#332288", alpha = 0.4) +
   geom_ribbon(aes(ymin = lower50, ymax = upper50), fill = "#332288", alpha = 0.4) +
@@ -1571,9 +2443,9 @@ C <- ggplot(light_metrics_plot, aes(x = season, y = (dose_Morning+0.1))) +
   ) +
   scale_y_log10(
     breaks = c(0.1, 1, 10, 100, 1000, 10000, 100000),
-    labels = c("0.1", "1", "10", "100", "1,000", "10,000", "100,000"),
-    limits = c(0.09, 100000)
+    labels = c("0.1", "1", "10", "100", "1,000", "10,000", "100,000")
   ) +
+  coord_cartesian(ylim = c(0.09, 100000)) +
   scale_x_discrete() +
   labs(
     x = "Months",
@@ -1605,9 +2477,9 @@ D <- ggplot(light_metrics_plot, aes(x = season, y = MDER)) +
     color = "black"
   ) +
   scale_y_continuous(
-    breaks = seq(0.4,1.2,0.2),
-    limits = c(0.4,1.2)
+    breaks = seq(0.4, 1.2, 0.2)
   ) +
+  coord_cartesian(ylim = c(0.4, 1.2)) +
   scale_x_discrete() +
   labs(
     x = "Months",
@@ -1625,7 +2497,7 @@ D <- ggplot(light_metrics_plot, aes(x = season, y = MDER)) +
 
 # Graph panel
 P_panel <- (A / B / (C | D)) +
-  plot_layout(guides = "collect") &
+  plot_layout(guides = "collect") +
   plot_annotation(tag_levels = "A") &
   theme(
     axis.title.y = element_text(size = 12),
@@ -1635,7 +2507,7 @@ P_panel
 
 # Save
 ggsave(
-  filename = "Figure-Light exposure wrist.png", 
+  filename = "Figure-Light exposure wrist.png",
   plot = P_panel,
   width = 20,
   height = 20,
@@ -1646,9 +2518,9 @@ ggsave(
 
 # Before March
 A <-
-  light_glasses[light_glasses$season=="November-March",] |> 
-  ungroup() |> 
-  select(Datetime, MEDI) |> 
+  light_glasses_clean[light_glasses_clean$season=="November-March",] |>
+  ungroup() |>
+  select(Datetime, MEDI) |>
   aggregate_Date(
     unit = "10 mins",
     numeric.handler = \(x) median(x, na.rm = TRUE),
@@ -1656,14 +2528,14 @@ A <-
     upper50 = quantile(MEDI, 0.75, na.rm = TRUE),
     lower50 = quantile(MEDI, 0.25, na.rm = TRUE),
     lower95= quantile(MEDI, 0.025, na.rm = TRUE)
-  ) |> 
-  add_photoperiod(coordinates) |> 
-  gg_doubleplot(geom = "blank", 
-                facetting = FALSE, 
+  ) |>
+  add_photoperiod(coordinates) |>
+  gg_doubleplot(geom = "blank",
+                facetting = FALSE,
                 jco_col = FALSE,
                 x.axis.label = "Local time (HH:MM), November - March",
                 y.axis.label = "Melanopic EDI (lx)"
-  ) |> 
+  ) |>
   gg_photoperiod() +
   geom_ribbon(aes(ymin = lower95, ymax = upper95), fill = "#332288", alpha = 0.4) +
   geom_ribbon(aes(ymin = lower50, ymax = upper50), fill = "#332288", alpha = 0.4) +
@@ -1673,9 +2545,9 @@ A <-
 
 # After March
 B <-
-  light_glasses[light_glasses$season=="April-October",] |> 
-  ungroup() |> 
-  select(Datetime, MEDI) |> 
+  light_glasses_clean[light_glasses_clean$season=="April-October",] |>
+  ungroup() |>
+  select(Datetime, MEDI) |>
   aggregate_Date(
     unit = "10 mins",
     numeric.handler = \(x) median(x, na.rm = TRUE),
@@ -1683,14 +2555,14 @@ B <-
     upper50 = quantile(MEDI, 0.75, na.rm = TRUE),
     lower50 = quantile(MEDI, 0.25, na.rm = TRUE),
     lower95= quantile(MEDI, 0.025, na.rm = TRUE)
-  ) |> 
-  add_photoperiod(coordinates) |> 
-  gg_doubleplot(geom = "blank", 
-                facetting = FALSE, 
+  ) |>
+  add_photoperiod(coordinates) |>
+  gg_doubleplot(geom = "blank",
+                facetting = FALSE,
                 jco_col = FALSE,
                 x.axis.label = "Local time (HH:MM), April - October",
                 y.axis.label = "Melanopic EDI (lx)"
-  ) |> 
+  ) |>
   gg_photoperiod() +
   geom_ribbon(aes(ymin = lower95, ymax = upper95), fill = "#332288", alpha = 0.4) +
   geom_ribbon(aes(ymin = lower50, ymax = upper50), fill = "#332288", alpha = 0.4) +
@@ -1710,7 +2582,7 @@ P_panel
 
 # Save
 ggsave(
-  filename = "Figure-Light exposure glasses.png", 
+  filename = "Figure-Light exposure glasses.png",
   plot = P_panel,
   width = 20,
   height = 15,
@@ -1724,35 +2596,18 @@ ggsave(
 
 ```{r, message=FALSE, warning=FALSE}
 
-# Make momentary assessments numeric
-current <- current |>
-  mutate(across(c(kss, sad, elated, energetic, irritable, angry, anxious), as.numeric))
-
-# Make sleep assessments numeric
-sleep <- sleepdiary_all |>
-  mutate(
-    sleep_duration = as.numeric(sleep_duration, units = "hours"),
-    bedtime_h = as.numeric(format(bedtime, "%H")) +
-                  as.numeric(format(bedtime, "%M")) / 60 +
-                  as.numeric(format(bedtime, "%S")) / 3600,
-    waketime_h = as.numeric(format(waketime, "%H")) +
-             as.numeric(format(waketime, "%M")) / 60 +
-             as.numeric(format(waketime, "%S")) / 3600,
-    bedtime_h = ifelse(bedtime_h < 12, bedtime_h, bedtime_h - 24),
-    sleepquality_n = as.numeric(sleepquality)
-  )
-
-# Calculate current time of day
-current$time <- hour(current$Datetime) + minute(current$Datetime)/60
-
 # Morning KSS calculation
-sleep_dt   <- copy(as.data.table(sleep))
-current_dt <- copy(as.data.table(current))
+sleep_dt <- copy(as.data.table(sleep))
+current_dt <- copy(as.data.table(current_glasses))
+
 sleep_dt[, waketime := as.POSIXct(waketime, tz = "Europe/Istanbul")]
 current_dt[, Datetime := as.POSIXct(Datetime, tz = "Europe/Istanbul")]
+
 sleep_dt[, row_id := .I]
+
+# Exclude missing KSS responses before matching
 current_lookup <- current_dt[
-  ,
+  !is.na(kss) & !is.na(Datetime),
   .(
     Id,
     Datetime,
@@ -1760,7 +2615,10 @@ current_lookup <- current_dt[
     kss_value = as.numeric(kss)
   )
 ]
+
 setkey(current_lookup, Id, Datetime)
+
+# Find the closest KSS before or after awakening
 kss_matches <- current_lookup[
   sleep_dt,
   on = .(Id, Datetime = waketime),
@@ -1772,118 +2630,201 @@ kss_matches <- current_lookup[
     kss_value
   )
 ]
+
+# Signed time difference: negative = before awakening
 kss_matches[
   ,
-  time_difference_hours :=
-    abs(as.numeric(difftime(
-      kss_datetime,
-      waketime,
-      units = "hours"
-    )))
+  time_difference_hours := as.numeric(
+    difftime(kss_datetime, waketime, units = "hours")
+  )
 ]
+
+# Accept measurements within ±2 hours of awakening
 kss_matches[
   ,
   kss_morning := fifelse(
     !is.na(time_difference_hours) &
-      time_difference_hours < 2,
+      abs(time_difference_hours) < 2,
     kss_value,
     NA_real_
   )
 ]
+
+# Add matched morning KSS to sleep diaries
 sleep_dt[
   kss_matches,
   on = .(row_id),
-  `:=`(
-    kss_morning = i.kss_morning,
-    kss_datetime = i.kss_datetime,
-    kss_time_difference_hours = i.time_difference_hours
-  )
+  kss_morning := i.kss_morning
 ]
+
 sleep_dt[, row_id := NULL]
 sleep <- as.data.frame(sleep_dt)
-sleep <- sleep |>
-  dplyr::select(
-    -kss_datetime,
-    -kss_time_difference_hours
+
+# Check matching results
+kss_matches[
+  !is.na(kss_morning),
+  .(
+    total_matches = .N,
+    before_awakening = sum(time_difference_hours < 0),
+    after_awakening = sum(time_difference_hours >= 0),
+    mean_absolute_difference_min =
+      mean(abs(time_difference_hours)) * 60
+  )
+]
+
+# Descriptive tables for EMA and sleep
+make_description_table <- function(data, variables, labels, name, datetime_col) {
+
+  data <- data |>
+    ungroup() |>
+    mutate(
+      season = factor(season, levels = c("November-March", "April-October")),
+      day = as.Date(.data[[datetime_col]], tz = "Europe/Istanbul")
+    )
+
+  # Participant-day means, then participant-level means
+  participant_means <- data |>
+    group_by(Id, season, day) |>
+    summarise(
+      across(
+        all_of(variables),
+        \(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+      ),
+      .groups = "drop"
+    ) |>
+    group_by(Id, season) |>
+    summarise(
+      across(
+        all_of(variables),
+        \(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+      ),
+      .groups = "drop"
+    )
+
+  # Unadjusted Welch t-tests
+  p_values <- purrr::map_dfr(variables, \(v) {
+
+    test_data <- participant_means |>
+      transmute(season, value = .data[[v]]) |>
+      filter(!is.na(value))
+
+    tibble(
+      variable = v,
+      p.value = if (n_distinct(test_data$season) == 2) {
+        tryCatch(
+          t.test(value ~ season, data = test_data)$p.value,
+          error = \(e) NA_real_
+        )
+      } else {
+        NA_real_
+      }
+    )
+  })
+
+  # Descriptive table with significance stars
+  summary_table <- data |>
+    select(all_of(c(variables, "season"))) |>
+    tbl_summary(
+      by = season,
+      type = list(all_of(variables) ~ "continuous"),
+      statistic = list(all_continuous() ~ "{mean} (±{sd})"),
+      missing = "no",
+      label = labels
+    ) |>
+    modify_table_body(
+      ~ .x |>
+        left_join(p_values, by = "variable") |>
+        mutate(
+          label = paste0(
+            label,
+            case_when(
+              row_type == "label" & !is.na(p.value) & p.value < 0.001 ~ " ***",
+              row_type == "label" & !is.na(p.value) & p.value < 0.01 ~ " **",
+              row_type == "label" & !is.na(p.value) & p.value < 0.05 ~ " *",
+              TRUE ~ ""
+            )
+          )
+        )
+    ) |>
+    modify_footnote_header(
+      footnote = paste(
+        "Unadjusted two-sided Welch t-tests were performed",
+        "on participant-level averages across recording days.",
+        "* p < 0.05; ** p < 0.01; *** p < 0.001."
+      ),
+      columns = label
+    ) |>
+    modify_footnote_header(
+      footnote = "Mean (±SD)",
+      columns = all_stat_cols()
+    ) |>
+    bold_labels()
+
+  gt_tbl <- as_gt(summary_table)
+
+  # Save PNG and Word
+  if (isTRUE(getOption("dst.export_tables", FALSE))) gtsave(
+    gt_tbl,
+    paste0("Table-", name, " description.png"),
+    vwidth = 1200,
+    zoom = 3,
+    expand = 10
   )
 
-# Current descriptive table
-current_table <- 
-  current |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  ) |>
-  select(
-    kss, sad, elated, energetic, irritable, angry, anxious, season
-  ) |>
-  tbl_summary(
-    by = season,
-    type = list(
-      c(kss, sad, elated, energetic, irritable, angry, anxious) ~ "continuous"
-    ),
-    statistic = list(
-      c(kss, sad, elated, energetic, irritable, angry, anxious) ~ "{mean} (±{sd})"
-    ),
-    missing = "no",
-    label = list(
-      kss = "slepiness (KSS)",
-      sad = "sad",
-      elated = "elated",
-      energetic = "energetic",
-      irritable = "irritable",
-      angry = "angry",
-      anxious = "anxious"
-    )
-  ) |>
-  bold_labels()
+  if (isTRUE(getOption("dst.export_tables", FALSE))) gtsave(
+    gt_tbl,
+    paste0("Table-", name, " description.docx")
+  )
+
+  return(summary_table)
+}
+
+
+# Momentary assessments
+current_table <- make_description_table(
+  data = current_glasses,
+  variables = c(
+    "kss", "sad", "elated", "energetic",
+    "irritable", "angry", "anxious"
+  ),
+  labels = list(
+    kss = "sleepiness (KSS)",
+    sad = "sad",
+    elated = "elated",
+    energetic = "energetic",
+    irritable = "irritable",
+    angry = "angry",
+    anxious = "anxious"
+  ),
+  name = "Momentary assessments",
+  datetime_col = "Datetime"
+)
+
+
+# Sleep diaries
+sleep_table <- make_description_table(
+  data = sleep,
+  variables = c(
+    "sleepdelay", "awakenings", "awake_duration",
+    "sleep_duration", "bedtime_h", "waketime_h",
+    "sleepquality_n", "kss_morning"
+  ),
+  labels = list(
+    sleepdelay = "sleep onset latency (min)",
+    awakenings = "number of awakenings",
+    awake_duration = "wake after sleep onset (min)",
+    sleep_duration = "sleep duration (h)",
+    bedtime_h = "sleep time",
+    waketime_h = "wake time",
+    sleepquality_n = "sleep quality",
+    kss_morning = "morning sleepiness (KSS)"
+  ),
+  name = "Sleep",
+  datetime_col = "waketime"
+)
+
 current_table
-
-# Save
-gt_tbl <- as_gt(current_table)
-gtsave(gt_tbl, "Table-Momentary assessments description.png", vwidth = 1200)
-gtsave(gt_tbl, "Table-Momentary assessments description.docx", vwidth = 1200)
-# Sleep descriptive table
-sleep_table <- 
-  sleep |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  ) |>
-  select(
-    sleepdelay,
-    awakenings,
-    awake_duration,
-    sleep_duration,
-    bedtime_h,
-    waketime_h,
-    sleepquality_n,
-    kss_morning,
-    season
-  ) |>
-  tbl_summary(
-    by = season,
-    type = list(
-      c(awakenings, sleepdelay, awake_duration, sleep_duration, bedtime_h, waketime_h, sleepquality_n, kss_morning) ~ "continuous"
-    ),
-    statistic = list(all_continuous() ~ "{mean} (±{sd})"),
-    missing = "no",
-    label = list(
-      sleepdelay = "sleep onset latency (min)",
-      awakenings = "number of awakenings",
-      awake_duration = "wake after sleep onset (min)",
-      sleep_duration = "sleep duration (h)",
-      bedtime_h = "sleep time",
-      waketime_h = "wake time",
-      sleepquality_n = "sleep quality",
-      kss_morning = "morning sleepiness (KSS)"
-    )
-  ) |>
-  bold_labels()
 sleep_table
-
-# Save
-gt_tbl <- as_gt(sleep_table)
-gtsave(gt_tbl, "Table-Sleep description.png", vwidth = 1200)
-gtsave(gt_tbl, "Table-Sleep description.docx", vwidth = 1200)
 
 ```
 
@@ -1891,339 +2832,1251 @@ gtsave(gt_tbl, "Table-Sleep description.docx", vwidth = 1200)
 
 ```{r, message=FALSE, warning=FALSE}
 
-# Season factor
-sleep <- sleep |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  ) 
-current <- current |> 
-  mutate(
-    season = factor(season, levels = c("November-March", "April-October"))
-  ) 
-
-# Sleep assessments models
-model = lmer(sleepdelay ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(awakenings ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(awake_duration ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(sleep_duration ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(bedtime_h ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(waketime_h ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(sleepquality_n ~ season + (1 | Id), data = sleep)
-summary(model)
-model = lmer(kss_morning ~ season + (1 | Id), data = sleep)
-summary(model)
-
-# Merge light metrics and sleep
-light_metrics_sleep <- light_metrics |>
-  mutate(Date = as.Date(Date)) |>
-  left_join(
-    sleep |>
-      transmute(
-        Id,
-        Date = as.Date(waketime) - 1,
-        bedtime_h,
-        waketime_h,
-        sleepdelay,
-        awakenings,
-        awake_duration,
-        sleepquality_n,
-        sleep_duration,
-        kss_morning
-      ),
-    by = c("Id", "Date")
-  )
-
-# Sleep-light assessments models
-model = lmer(sleepdelay ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(awakenings ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(awake_duration ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(sleep_duration ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(bedtime_h ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(waketime_h ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(sleepquality_n ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(kss_morning ~ duration_above_250 + (1 | Id), data = light_metrics_sleep)
-summary(model)
-anova(model)
-eta_squared(model)
-r2(model)
-
-
-model = lmer(sleepdelay ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(awakenings ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(awake_duration ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(sleep_duration ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(bedtime_h ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(waketime_h ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(sleepquality_n ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(kss_morning ~ dose + (1 | Id), data = light_metrics_sleep)
-summary(model)
-anova(model)
-eta_squared(model)
-r2(model)
-
-
-# Merge light metrics and sleep
-light_metrics_sleep <- light_metrics |>
-  mutate(Date = as.Date(Date)) |>
-  left_join(
-    sleep |>
-      transmute(
-        Id,
-        Date = as.Date(waketime),
-        kss_morning
-      ),
-    by = c("Id", "Date")
-  )
-
-# Sleep-light assessments models
-model = lmer(kss_morning ~ dose_Morning + (1 | Id), data = light_metrics_sleep)
-summary(model)
-model = lmer(kss_morning ~ duration_above_250_Morning + (1 | Id), data = light_metrics_sleep)
-summary(model)
-
-# Momentary assessments models
-model = lmer(kss ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-model = lmer(elated ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-model = lmer(anxious ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-model = lmer(sad ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-model = lmer(irritable ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-model = lmer(energetic ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-model = lmer(angry ~ (time + I(time^2))*season + (1 | Id), data = current)
-summary(model)
-
-# Merge light metrics and current conditions
-light_metrics_current <- current |>
-  mutate(Date = as.Date(Datetime)) |>
-  left_join(
-    light_metrics,
-    by = c("Id", "Date","season")
-  )
-
-# Momentary-light assessments models
-model = lmer(kss ~ (time + I(time^2))*dose + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(elated ~ (time + I(time^2))*dose  + (1 | Id), data = light_metrics_current)
-summary(model)
-anova(model)
-eta_squared(model)
-r2(model)
-model = lmer(anxious ~ (time + I(time^2))*dose  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(sad ~ (time + I(time^2))*dose  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(irritable ~ (time + I(time^2))*dose  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(energetic ~ (time + I(time^2))*dose  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(angry ~ (time + I(time^2))*dose  + (1 | Id), data = light_metrics_current)
-summary(model)
-
-model = lmer(kss ~ (time + I(time^2))*duration_above_250 + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(elated ~ (time + I(time^2))*duration_above_250  + (1 | Id), data = light_metrics_current)
-summary(model)
-anova(model)
-eta_squared(model)
-r2(model)
-model = lmer(anxious ~ (time + I(time^2))*duration_above_250  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(sad ~ (time + I(time^2))*duration_above_250  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(irritable ~ (time + I(time^2))*duration_above_250  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(energetic ~ (time + I(time^2))*duration_above_250  + (1 | Id), data = light_metrics_current)
-summary(model)
-model = lmer(angry ~ (time + I(time^2))*duration_above_250  + (1 | Id), data = light_metrics_current)
-summary(model)
-
-# KSS Model pre results
-modelPre <- lmer(kss ~ time + I(time^2) + (1 | Id), 
-                 data = current |> filter(season == "November-March"))
-summary(modelPre)
-coef_model <- fixef(modelPre)
-b0 <- coef_model[1]         
-b1 <- coef_model[2]
-b2 <- coef_model[3]
-x_min <- -b1 / (2 * b2)
-y_min <- b0 + b1*x_min + b2*x_min^2
-y_6am <- b0 + b1*6 + b2*6^2
-cat("KSS value at 6am:", y_6am, "\n")
-cat("Minimum KSS value (y_min):", y_min, "\n")
-cat("Time at minimum KSS (x_min):", x_min, "\n")
-
-# KSS Model post results
-modelPost <- lmer(kss ~ time + I(time^2) + (1 | Id), 
-                 data = current |> filter(season == "April-October"))
-summary(modelPost)
-coef_model <- fixef(modelPost)
-b0 <- coef_model[1]         
-b1 <- coef_model[2]
-b2 <- coef_model[3]
-x_min <- -b1 / (2 * b2)
-y_min <- b0 + b1*x_min + b2*x_min^2
-y_6am <- b0 + b1*6 + b2*6^2
-cat("KSS value at 6am:", y_6am, "\n")
-cat("Minimum KSS value (y_min):", y_min, "\n")
-cat("Time at minimum KSS (x_min):", x_min, "\n")
-
-# Model season interaction margins
-model <- lmer(kss ~ time + I(time^2) + season + 
-                time:season + I(time^2):season + 
-                (1 | Id),
-              data = current)
-summary(model)
-newdat <- data.frame(time = seq(4, 24, length.out = 200))
-emm <- emmeans(
-  model,
-  ~ season | time,
-  at = list(time = newdat$time)
+# LEBA seasonal comparisons
+leba_vars <- c(
+  "LEBA_spending_time_outdoors",
+  "LEBA_phone_smartwatch_in_bed",
+  "LEBA_light_before_bedtime",
+  "LEBA_morning_daytime_light"
 )
-emm_df <- as.data.frame(emm)
 
-# Plot
-plotKss <- ggplot(current, aes(x = time, y = kss, color = season)) +
-  geom_point(alpha = 0.2) +
+leba_table <- leba |>
+  ungroup() |>
+  mutate(
+    season = factor(
+      season,
+      levels = c("November-March", "April-October")
+    ),
+    across(
+      all_of(leba_vars),
+      \(x) as.numeric(as.character(x))
+    )
+  ) |>
+  select(season, all_of(leba_vars)) |>
+  tbl_summary(
+    by = season,
+    type = list(all_of(leba_vars) ~ "continuous"),
+    statistic = list(all_continuous() ~ "{mean} (±{sd})"),
+    missing = "no",
+    label = list(
+      LEBA_spending_time_outdoors = "Spending time outdoors",
+      LEBA_phone_smartwatch_in_bed = "Phone/smartwatch use in bed",
+      LEBA_light_before_bedtime = "Light exposure before bedtime",
+      LEBA_morning_daytime_light = "Morning/daytime light exposure"
+    )
+  ) |>
+  add_p(
+    test = all_continuous() ~ "t.test"
+  ) |>
+  add_q(method = "BH") |>
+  modify_header(
+    p.value = "**Welch p**",
+    q.value = "**p (FDR)**"
+  ) |>
+  bold_labels()
+
+# Display in knitted document
+leba_table
+
+
+# Previous-day light exposure and subsequent sleep
+sleep_previous_light <- sleep |>
+  ungroup() |>
+  mutate(light_date = as.Date(waketime, tz = tz) - 1) |>
+  left_join(
+    light_metrics |>
+      ungroup() |>
+      transmute(
+        Id,
+        light_date = as.Date(Date),
+        duration_above_250
+      ),
+    by = c("Id", "light_date"),
+    relationship = "many-to-one"
+  )
+
+# Same-day morning light exposure and morning KSS
+sleep_morning_light <- sleep |>
+  ungroup() |>
+  mutate(light_date = as.Date(waketime, tz = tz)) |>
+  left_join(
+    light_metrics |>
+      ungroup() |>
+      transmute(
+        Id,
+        light_date = as.Date(Date),
+        duration_above_250_Morning
+      ),
+    by = c("Id", "light_date"),
+    relationship = "many-to-one"
+  )
+
+# Fit sleep models and extract results
+fit_sleep_model <- function(data, outcome, predictor = NULL,
+                            adjust_season = TRUE) {
+
+  model_data <- data |>
+    ungroup() |>
+    mutate(
+      Id = factor(Id),
+      season = factor(
+        as.character(season),
+        levels = c("November-March", "April-October")
+      )
+    )
+
+  # Transform selected outcomes only within model formula
+  response <- if (outcome %in% c("sleepdelay", "awake_duration")) {
+    paste0("log1p(", outcome, ")")
+  } else {
+    outcome
+  }
+
+  # Select fixed effects
+  fixed_effects <- if (is.null(predictor)) {
+    "season"
+  } else if (adjust_season) {
+    paste("season", predictor, sep = " + ")
+  } else {
+    predictor
+  }
+
+  formula_obj <- as.formula(
+    paste0(
+      response, " ~ ", fixed_effects, " + (1 | Id)"
+    )
+  )
+
+  poisson <- outcome == "awakenings"
+
+  model <- if (poisson) {
+    lme4::glmer(
+      formula_obj,
+      data = model_data,
+      family = poisson(link = "log"),
+      control = lme4::glmerControl(
+        optimizer = "bobyqa",
+        optCtrl = list(maxfun = 200000)
+      )
+    )
+  } else {
+    lmerTest::lmer(
+      formula_obj,
+      data = model_data,
+      REML = TRUE
+    )
+  }
+
+  # Extract season effect or light-exposure effect
+  term <- if (is.null(predictor)) {
+    "seasonApril-October"
+  } else {
+    predictor
+  }
+
+  coef_tab <- summary(model)$coefficients
+
+  beta <- as.numeric(coef_tab[term, "Estimate"])
+  se <- as.numeric(coef_tab[term, "Std. Error"])
+
+  if (poisson) {
+
+    # Incidence rate ratio and Wald z-test
+    effect <- exp(beta)
+    effect_type <- "IRR"
+
+    test <- sprintf(
+      "z = %.2f",
+      coef_tab[term, "z value"]
+    )
+
+    p_value <- coef_tab[term, "Pr(>|z|)"]
+
+    dispersion <- sum(
+      residuals(model, type = "pearson")^2
+    ) / df.residual(model)
+
+  } else {
+
+    # Standardized coefficient
+    mf <- model.frame(model)
+    outcome_sd <- sd(model.response(mf))
+
+    effect <- if (is.null(predictor)) {
+      beta / outcome_sd
+    } else {
+      beta * sd(mf[[predictor]]) / outcome_sd
+    }
+
+    effect_type <- "Std. beta"
+
+    # Satterthwaite F-test
+    aov_tab <- as.data.frame(
+      anova(model, ddf = "Satterthwaite")
+    )
+
+    term_aov <- if (is.null(predictor)) {
+      "season"
+    } else {
+      predictor
+    }
+
+    F_value <- aov_tab[term_aov, "F value"]
+    df1 <- aov_tab[term_aov, "NumDF"]
+    df2 <- aov_tab[term_aov, "DenDF"]
+
+    test <- sprintf(
+      "F(%.0f, %.1f) = %.2f",
+      df1, df2, F_value
+    )
+
+    p_value <- aov_tab[term_aov, "Pr(>F)"]
+    dispersion <- NA_real_
+  }
+
+  # Singularity and convergence
+  singular <- lme4::isSingular(model)
+
+  optimizer_code <- model@optinfo$conv$opt
+  conv_messages <- model@optinfo$conv$lme4$messages
+
+  other_messages <- conv_messages[
+    !grepl("boundary \\(singular\\) fit", conv_messages)
+  ]
+
+  converged <- (
+    length(optimizer_code) == 1 &&
+      as.integer(optimizer_code) == 0 &&
+      length(other_messages) == 0
+  )
+
+  list(
+    model = model,
+
+    result = tibble(
+      outcome = outcome,
+      effect_type = effect_type,
+      effect = as.numeric(effect),
+      beta = beta,
+      se = se,
+      test = test,
+      n_obs = nobs(model),
+      n_part = n_distinct(model.frame(model)$Id),
+      p_value = as.numeric(p_value),
+      singular = singular,
+      converged = converged,
+      dispersion = dispersion
+    )
+  )
+}
+
+# Sleep outcome labels
+sleep_labels <- c(
+  sleepdelay = "Sleep onset latency (log1p)",
+  awakenings = "Number of awakenings",
+  awake_duration = "Wake after sleep onset (log1p)",
+  sleep_duration = "Sleep duration (h)",
+  bedtime_h = "Sleep time",
+  waketime_h = "Wake time",
+  sleepquality_n = "Sleep quality",
+  kss_morning = "Morning sleepiness (KSS)"
+)
+
+# Run models and create gt tables
+run_sleep_models <- function(data, outcomes, predictor = NULL,
+                             adjust_season = TRUE, title) {
+
+  # Fit each outcome once
+  fits <- purrr::map(
+    outcomes,
+    \(x) fit_sleep_model(
+      data,
+      outcome = x,
+      predictor = predictor,
+      adjust_season = adjust_season
+    )
+  )
+
+  names(fits) <- outcomes
+
+  # Extract model results
+  results <- purrr::map_dfr(
+    fits,
+    "result"
+  ) |>
+    mutate(
+      p_fdr = p.adjust(p_value, method = "BH")
+    )
+
+  # Model adjustment note
+  adjustment_note <- if (is.null(predictor)) {
+    "Season was the predictor; November-March was the reference."
+  } else if (adjust_season) {
+    "Models were adjusted for season."
+  } else {
+    "Models were not adjusted for season."
+  }
+
+  # Create formatted table
+  gt_tbl <- results |>
+    mutate(
+      outcome = recode(outcome, !!!sleep_labels)
+    ) |>
+    select(
+      outcome,
+      effect_type,
+      effect,
+      test,
+      n_obs,
+      n_part,
+      p_value,
+      p_fdr,
+      singular,
+      converged,
+      dispersion
+    ) |>
+    gt() |>
+    fmt_number(
+      columns = c(effect, dispersion),
+      decimals = 3
+    ) |>
+    fmt_scientific(
+      columns = c(p_value, p_fdr),
+      decimals = 2
+    ) |>
+    cols_label(
+      outcome = "Outcome",
+      effect_type = "Effect type",
+      effect = "Effect",
+      test = "Test statistic",
+      n_obs = "N obs.",
+      n_part = "N part.",
+      p_value = "p",
+      p_fdr = "p (FDR)",
+      singular = "Singular",
+      converged = "Converged",
+      dispersion = "Poisson dispersion"
+    ) |>
+    tab_header(
+      title = md(paste0("**", title, "**"))
+    ) |>
+    tab_source_note(
+      source_note = paste(
+        adjustment_note,
+        "All models included participant-specific random intercepts.",
+        "Gaussian LMMs used Satterthwaite F-tests.",
+        "Awakenings were analysed using a Poisson GLMM with Wald z-tests.",
+        "Sleep latency and wake-after-sleep-onset were log1p-transformed.",
+        "Benjamini-Hochberg FDR correction was applied within this table."
+      )
+    ) |>
+    tab_style(
+      style = cell_text(weight = "bold"),
+      locations = cells_body(
+        rows = !is.na(p_fdr) & p_fdr < 0.05
+      )
+    ) |>
+    tab_options(
+      table.font.size = px(11),
+      data_row.padding = px(3)
+    )
+
+  return(
+    list(
+      results = results,
+      models = purrr::map(fits, "model"),
+      table = gt_tbl
+    )
+  )
+}
+
+# Sleep outcomes
+sleep_outcomes <- c(
+  "sleepdelay",
+  "awakenings",
+  "awake_duration",
+  "sleep_duration",
+  "bedtime_h",
+  "waketime_h",
+  "sleepquality_n",
+  "kss_morning"
+)
+
+# 1. Seasonal sleep differences
+sleep_season <- run_sleep_models(
+  data = sleep,
+  outcomes = sleep_outcomes,
+  title = "Seasonal comparison: sleep outcomes"
+)
+
+# 2. Previous-day TAT250 adjusted for season
+sleep_previous <- run_sleep_models(
+  data = sleep_previous_light,
+  outcomes = sleep_outcomes,
+  predictor = "duration_above_250",
+  adjust_season = TRUE,
+  title = "Previous-day TAT250 and sleep: season-adjusted"
+)
+
+# 3. Previous-day TAT250 without season adjustment
+sleep_previous_unadjusted <- run_sleep_models(
+  data = sleep_previous_light,
+  outcomes = sleep_outcomes,
+  predictor = "duration_above_250",
+  adjust_season = FALSE,
+  title = "Previous-day TAT250 and sleep: unadjusted"
+)
+
+# 4. Morning TAT250 and KSS adjusted for season
+sleep_morning <- run_sleep_models(
+  data = sleep_morning_light,
+  outcomes = "kss_morning",
+  predictor = "duration_above_250_Morning",
+  adjust_season = TRUE,
+  title = "Morning TAT250 and KSS: season-adjusted"
+)
+
+# 5. Morning TAT250 and KSS without season adjustment
+sleep_morning_unadjusted <- run_sleep_models(
+  data = sleep_morning_light,
+  outcomes = "kss_morning",
+  predictor = "duration_above_250_Morning",
+  adjust_season = FALSE,
+  title = "Morning TAT250 and KSS: unadjusted"
+)
+
+# Display all five tables
+sleep_season$table
+sleep_previous$table
+sleep_previous_unadjusted$table
+sleep_morning$table
+sleep_morning_unadjusted$table
+
+# Previous-day TAT250 without season adjustment
+model = lmer(kss_morning ~ duration_above_250 + (1 | Id), data = sleep_previous_light)
+summary(model)
+anova(model)
+eta_squared(model)
+r2(model)
+
+
+# Prepare EMA data
+ema_data <- current_glasses |>
+  ungroup() |>
+  mutate(
+    Date = as.Date(Datetime, tz = "Europe/Istanbul"),
+    participant_day = interaction(Id, Date, drop = TRUE),
+    time_c = hour(Datetime) + minute(Datetime) / 60 - 13,
+    Id = factor(Id),
+    season = factor(
+      as.character(season),
+      levels = c("November-March", "April-October")
+    )
+  )
+
+# Merge daily wrist TAT250 with EMA assessments
+ema_light <- ema_data |>
+  left_join(
+    light_metrics |>
+      ungroup() |>
+      transmute(
+        Id = factor(Id),
+        Date = as.Date(Date),
+        duration_above_250
+      ),
+    by = c("Id", "Date"),
+    relationship = "many-to-one"
+  )
+
+# Check data availability
+ema_data |>
+  summarise(
+    assessments = n(),
+    participants = n_distinct(Id),
+    participant_days = n_distinct(participant_day)
+  )
+ema_light |>
+  summarise(
+    assessments_with_light = sum(!is.na(duration_above_250)),
+    participants_with_light = n_distinct(Id[!is.na(duration_above_250)]),
+    days_with_light = n_distinct(participant_day[!is.na(duration_above_250)])
+  )
+
+# Momentary assessment outcome labels
+ema_labels <- c(
+  kss = "Sleepiness (KSS)",
+  sad = "Sad",
+  elated = "Elated",
+  energetic = "Energetic",
+  irritable = "Irritable",
+  angry = "Angry",
+  anxious = "Anxious"
+)
+ema_outcomes <- names(ema_labels)
+
+# Fit EMA models and create result tables
+run_ema_models <- function(data, outcomes, predictor = NULL,
+                           adjust_season = TRUE, title) {
+
+  fits <- purrr::map(outcomes, \(outcome) {
+
+    model_data <- data |>
+      ungroup() |>
+      select(
+        Id, participant_day, season, time_c,
+        all_of(c(outcome, predictor))
+      ) |>
+      drop_na()
+
+    # Define fixed effects
+    fixed_effects <- if (is.null(predictor)) {
+      "(time_c + I(time_c^2)) * season"
+    } else if (adjust_season) {
+      paste0(
+        "(time_c + I(time_c^2)) * ",
+        predictor, " + season"
+      )
+    } else {
+      paste0(
+        "(time_c + I(time_c^2)) * ",
+        predictor
+      )
+    }
+
+    formula_obj <- as.formula(
+      paste0(
+        outcome, " ~ ", fixed_effects,
+        " + (1 | Id) + (1 | participant_day)"
+      )
+    )
+
+    model <- lmerTest::lmer(
+      formula_obj,
+      data = model_data,
+      REML = TRUE
+    )
+
+    # Effect at 13:00
+    term <- if (is.null(predictor)) {
+      "seasonApril-October"
+    } else {
+      predictor
+    }
+
+    coef_tab <- summary(model)$coefficients
+
+    beta <- as.numeric(coef_tab[term, "Estimate"])
+    se <- as.numeric(coef_tab[term, "Std. Error"])
+    p_at13 <- as.numeric(coef_tab[term, "Pr(>|t|)"])
+
+    # Joint test of main effect and time interactions
+    fixed_names <- names(lme4::fixef(model))
+
+    terms_to_test <- grep(
+      term,
+      fixed_names,
+      fixed = TRUE
+    )
+
+    if (length(terms_to_test) != 3) {
+      stop(paste("Unexpected fixed-effect structure:", outcome))
+    }
+
+    L <- diag(length(fixed_names))[
+      terms_to_test, , drop = FALSE
+    ]
+
+    joint <- lmerTest::contestMD(
+      model,
+      L = L,
+      ddf = "Satterthwaite"
+    )
+
+    # Model diagnostics
+    singular <- lme4::isSingular(model)
+
+    optimizer_code <- model@optinfo$conv$opt
+    conv_messages <- model@optinfo$conv$lme4$messages
+
+    other_messages <- conv_messages[
+      !grepl("boundary \\(singular\\) fit", conv_messages)
+    ]
+
+    converged <- (
+      length(optimizer_code) == 1 &&
+        as.integer(optimizer_code) == 0 &&
+        length(other_messages) == 0
+    )
+
+    list(
+      model = model,
+      result = tibble(
+        outcome = outcome,
+        beta_at13 = beta,
+        se_at13 = se,
+        p_at13 = p_at13,
+        F_value = as.numeric(joint$`F value`),
+        df1 = as.numeric(joint$NumDF),
+        df2 = as.numeric(joint$DenDF),
+        p_joint = as.numeric(joint$`Pr(>F)`),
+        n_obs = nobs(model),
+        n_part = n_distinct(model_data$Id),
+        n_days = n_distinct(model_data$participant_day),
+        singular = singular,
+        converged = converged
+      )
+    )
+  })
+
+  names(fits) <- outcomes
+
+  results <- purrr::map_dfr(fits, "result") |>
+    mutate(
+      p_at13_fdr = p.adjust(p_at13, method = "BH"),
+      p_joint_fdr = p.adjust(p_joint, method = "BH"),
+      F_test = sprintf(
+        "%.2f (%.0f, %.1f)",
+        F_value, df1, df2
+      )
+    )
+
+  # Adjustment description
+  adjustment_note <- if (is.null(predictor)) {
+    "Seasonal models included interactions with linear and quadratic time."
+  } else if (adjust_season) {
+    "TAT250 models were adjusted for season as a main effect."
+  } else {
+    "TAT250 models were not adjusted for season."
+  }
+
+  # Create result table
+  gt_tbl <- results |>
+    mutate(
+      outcome = recode(outcome, !!!ema_labels)
+    ) |>
+    select(
+      outcome,
+      beta_at13,
+      p_at13,
+      p_at13_fdr,
+      F_test,
+      p_joint,
+      p_joint_fdr,
+      n_obs,
+      n_part,
+      n_days,
+      singular,
+      converged
+    ) |>
+    gt() |>
+    fmt_number(
+      columns = beta_at13,
+      decimals = 3
+    ) |>
+    fmt_scientific(
+      columns = c(
+        p_at13, p_at13_fdr,
+        p_joint, p_joint_fdr
+      ),
+      decimals = 2
+    ) |>
+    cols_label(
+      outcome = "Outcome",
+      beta_at13 = "β at 13:00",
+      p_at13 = "p at 13:00",
+      p_at13_fdr = "p (FDR) at 13:00",
+      F_test = "Joint F (df1, df2)",
+      p_joint = "Joint p",
+      p_joint_fdr = "Joint p (FDR)",
+      n_obs = "N obs.",
+      n_part = "N part.",
+      n_days = "N days",
+      singular = "Singular",
+      converged = "Converged"
+    ) |>
+    tab_header(
+      title = md(paste0("**", title, "**"))
+    ) |>
+    tab_source_note(
+      source_note = paste(
+        adjustment_note,
+        "All models included participant and participant-day random intercepts.",
+        "Time was centered at 13:00 and modelled quadratically.",
+        "β at 13:00 is the predictor effect at that time.",
+        "Joint F-tests assessed the predictor main effect and",
+        "its linear and quadratic time interactions",
+        "(Satterthwaite approximation).",
+        "Benjamini-Hochberg FDR correction was applied separately",
+        "to the seven 13:00 tests and seven joint tests."
+      )
+    ) |>
+    tab_style(
+      style = cell_text(weight = "bold"),
+      locations = cells_body(
+        rows = !is.na(p_joint_fdr) & p_joint_fdr < 0.05
+      )
+    ) |>
+    tab_options(
+      table.font.size = px(10),
+      data_row.padding = px(3)
+    )
+
+  list(
+    results = results,
+    models = purrr::map(fits, "model"),
+    table = gt_tbl
+  )
+}
+
+# 1. Seasonal momentary assessment models
+ema_season <- run_ema_models(
+  data = ema_data,
+  outcomes = ema_outcomes,
+  title = "Seasonal differences in momentary assessments"
+)
+
+# 2. TAT250 associations adjusted for season
+ema_light_adjusted <- run_ema_models(
+  data = ema_light,
+  outcomes = ema_outcomes,
+  predictor = "duration_above_250",
+  adjust_season = TRUE,
+  title = "Daily TAT250 and momentary assessments: season-adjusted"
+)
+
+# 3. TAT250 associations without season adjustment
+ema_light_unadjusted <- run_ema_models(
+  data = ema_light,
+  outcomes = ema_outcomes,
+  predictor = "duration_above_250",
+  adjust_season = FALSE,
+  title = "Daily TAT250 and momentary assessments: unadjusted"
+)
+
+# Display three tables in knitted document
+ema_season$table
+ema_light_adjusted$table
+ema_light_unadjusted$table
+
+# 08:00, 13:00, 18:00 details
+m_kss <- ema_light_adjusted$models$kss
+m_energy <- ema_light_adjusted$models$energetic
+times <- c(-5, 0, 5)
+summary(
+  emtrends(
+    m_kss, ~ time_c,
+    var = "duration_above_250",
+    at = list(time_c = times)
+  ),
+  infer = c(TRUE, TRUE)
+)
+summary(
+  emtrends(
+    m_energy, ~ time_c,
+    var = "duration_above_250",
+    at = list(time_c = times)
+  ),
+  infer = c(TRUE, TRUE)
+)
+
+# Time interaction total effect
+for (outcome in c("kss", "energetic")) {
+  m <- ema_light_adjusted$models[[outcome]]
+  cn <- names(lme4::fixef(m))
+
+  interaction_terms <- grep(":", cn, fixed = TRUE)
+
+  L <- diag(length(cn))[interaction_terms, , drop = FALSE]
+
+  cat("\nOutcome:", outcome, "\n")
+  print(cn[interaction_terms])
+
+  print(
+    lmerTest::contestMD(
+      m, L = L,
+      ddf = "Satterthwaite"
+    )
+  )
+}
+
+# TAT250 without season adjustment
+model = lmer(kss ~ (time_c + I(time_c^2)) * duration_above_250 +
+               (1 | Id) + (1 | participant_day), data = ema_light)
+summary(model)
+anova(model)
+eta_squared(model)
+r2(model)
+
+model = lmer(energetic ~ (time_c + I(time_c^2)) * duration_above_250 +
+               (1 | Id) + (1 | participant_day), data = ema_light)
+summary(model)
+anova(model)
+eta_squared(model)
+r2(model)
+
+# Helper theme for plot
+theme_fig <- function() {
+  theme_minimal() +
+    theme(
+      axis.line = element_line(color = "black"),
+      panel.grid.minor = element_blank(),
+      legend.position = "bottom",
+      legend.title = element_text(size = 10),
+      legend.text = element_text(size = 9),
+      axis.text = element_text(size = 10),
+      axis.title = element_text(size = 12),
+      plot.margin = margin(5, 8, 5, 5)
+    )
+}
+# PANEL A: KSS by season
+model_kss_season <- lmerTest::lmer(
+  kss ~ (time_c + I(time_c^2)) * season +
+    (1 | Id) + (1 | participant_day),
+  data = ema_data
+)
+time_values <- seq(6, 24, length.out = 200)
+emm_kss_season <- emmeans(
+  model_kss_season,
+  ~ season | time_c,
+  at = list(time_c = time_values - 13)
+)
+emm_kss_season_df <- as.data.frame(emm_kss_season) |>
+  mutate(time = time_c + 13)
+plotKss_season <- ggplot(
+  ema_data,
+  aes(x = time_c + 13, y = kss, color = season)
+) +
+  geom_point(alpha = 0.18, size = 1) +
   geom_ribbon(
-    data = emm_df,
+    data = emm_kss_season_df,
     aes(x = time, ymin = lower.CL, ymax = upper.CL, fill = season),
-    alpha = 0.2,
+    alpha = 0.18,
     inherit.aes = FALSE
   ) +
   geom_line(
-    data = emm_df,
+    data = emm_kss_season_df,
     aes(x = time, y = emmean, color = season),
     linewidth = 1.2,
     inherit.aes = FALSE
   ) +
-  scale_color_manual(values = c("November-March" = "#f08080", "April-October" = "#7fac7f")) +
-  scale_fill_manual(values = c("November-March" = "#f08080", "April-October" = "#7fac7f")) +
-  scale_x_continuous(limits = c(6, 24), breaks = seq(6, 24, by = 2)) +
-  scale_y_continuous(limits = c(1, 10), breaks = seq(1, 10, by = 1)) +
-  labs(
-    x = "Time of Day",
-    y = "KSS Score",
-    color = "Months",
-    fill = "Months"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.line = element_line(color = "black"),
-    panel.grid.minor = element_blank(),
-    legend.position = "bottom"
-  )
-print(plotKss)
-
-
-# Model light exposure interaction margins
-model <- lmer(
-  elated ~ (time + I(time^2)) * duration_above_250 +
-    (1 | Id),
-  data = light_metrics_current
-)
-summary(model)
-exposure_values <- quantile(
-  light_metrics_current$duration_above_250,
-  probs = c(.25, .50, .75),
-  na.rm = TRUE
-)
-time_values <- seq(4, 24, length.out = 200)
-emm <- emmeans(
-  model,
-  ~ time | duration_above_250,
-  at = list(
-    time = time_values,
-    duration_above_250 = unname(exposure_values)
-  )
-)
-emm_df <- as.data.frame(emm)
-emm_df$exposure_group <- factor(
-  emm_df$duration_above_250,
-  levels = unname(exposure_values),
-  labels = c("Q1","Q2","Q3")
-)
-
-# Plot
-plotElated <- ggplot() +
-  geom_point(
-    data = light_metrics_current,
-    aes(x = time, y = elated),
-    alpha = 0.15,
-    color = "grey40",
-    position = position_jitter(width = 0.05, height = 0)
-  ) +
-  geom_ribbon(
-    data = emm_df,
-    aes(
-      x = time,
-      ymin = lower.CL,
-      ymax = upper.CL,
-      fill = exposure_group,
-      group = exposure_group
-    ),
-    alpha = 0.2
-  ) +
-  geom_line(
-    data = emm_df,
-    aes(
-      x = time,
-      y = emmean,
-      color = exposure_group,
-      group = exposure_group
-    ),
-    linewidth = 1.2
-  ) +
-  scale_x_continuous(
-    limits = c(6, 24),
-    breaks = seq(6, 24, by = 2)
-  ) +
-  scale_y_continuous(
-    limits = c(1, 7), 
-    breaks = seq(1, 7, by = 1)) +  
   scale_color_manual(
-    values = c("#1F3A5F", "#3A7CA5", "#2CB1A6")
+    values = c(
+      "November-March" = "#f08080",
+      "April-October" = "#7fac7f"
+    )
   ) +
   scale_fill_manual(
-    values = c("#1F3A5F", "#3A7CA5", "#2CB1A6")
+    values = c(
+      "November-March" = "#f08080",
+      "April-October" = "#7fac7f"
+    )
+  ) +
+  scale_x_continuous(breaks = seq(6, 24, 2)) +
+  scale_y_continuous(breaks = 1:10) +
+  coord_cartesian(xlim = c(6, 24), ylim = c(1, 10)) +
+  labs(
+    x = "Time of day",
+    y = "KSS score",
+    color = "Season",
+    fill = "Season"
+  ) +
+  theme_fig()
+# PANEL B: Energetic mood by season
+model_energetic_season <- lmerTest::lmer(
+  energetic ~ (time_c + I(time_c^2)) * season +
+    (1 | Id) + (1 | participant_day),
+  data = ema_data
+)
+emm_energetic_season <- emmeans(
+  model_energetic_season,
+  ~ season | time_c,
+  at = list(time_c = time_values - 13)
+)
+emm_energetic_season_df <- as.data.frame(emm_energetic_season) |>
+  mutate(time = time_c + 13)
+energetic_range <- range(ema_data$energetic, na.rm = TRUE)
+energetic_breaks <- sort(unique(ema_data$energetic[!is.na(ema_data$energetic)]))
+plotEnergetic_season <- ggplot(
+  ema_data,
+  aes(x = time_c + 13, y = energetic, color = season)
+) +
+  geom_point(alpha = 0.18, size = 1) +
+  geom_ribbon(
+    data = emm_energetic_season_df,
+    aes(x = time, ymin = lower.CL, ymax = upper.CL, fill = season),
+    alpha = 0.18,
+    inherit.aes = FALSE
+  ) +
+  geom_line(
+    data = emm_energetic_season_df,
+    aes(x = time, y = emmean, color = season),
+    linewidth = 1.2,
+    inherit.aes = FALSE
+  ) +
+  scale_color_manual(
+    values = c(
+      "November-March" = "#f08080",
+      "April-October" = "#7fac7f"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "November-March" = "#f08080",
+      "April-October" = "#7fac7f"
+    )
+  ) +
+  scale_x_continuous(breaks = seq(6, 24, 2)) +
+  scale_y_continuous(breaks = energetic_breaks) +
+  coord_cartesian(
+    xlim = c(6, 24),
+    ylim = c(floor(energetic_range[1]), ceiling(energetic_range[2]))
   ) +
   labs(
-    x = "Time of Day",
-    y = "Elatedness Score",
-    color = "Light exposure",
-    fill = "Light exposure"
+    x = "Time of day",
+    y = "Energetic mood",
+    color = "Season",
+    fill = "Season"
   ) +
-  theme_minimal() +
-  theme(
-    axis.line = element_line(color = "black"),
-    panel.grid.minor = element_blank(),
-    legend.position = "bottom"
+  theme_fig()
+# PANEL C: KSS ~ daily TAT250 interaction (Q1 / Q2-3 / Q4)
+# Use the existing season-adjusted continuous model and
+# display predictions at representative TAT250 levels.
+# Start from data used in the season-adjusted TAT250 analyses
+kss_tat_data <- ema_light |>
+  ungroup() |>
+  select(
+    Id, Date, participant_day, season, time_c,
+    kss, duration_above_250
+  ) |>
+  drop_na(kss, duration_above_250)
+# Create daily TAT250 groups using unique participant-days
+daily_tat_groups <- kss_tat_data |>
+  distinct(participant_day, duration_above_250) |>
+  mutate(
+    q4 = ntile(duration_above_250, 4),
+    tat_group = case_when(
+      q4 == 1 ~ "Q1 (low)",
+      q4 %in% c(2, 3) ~ "Q2–Q3 (mid)",
+      q4 == 4 ~ "Q4 (high)"
+    )
   )
-print(plotElated)
+# Representative values for plotting predictions:
+# median TAT250 within each display group
+tat_group_values <- daily_tat_groups |>
+  group_by(tat_group) |>
+  summarise(
+    duration_above_250 = median(duration_above_250, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    tat_group = factor(
+      tat_group,
+      levels = c("Q1 (low)", "Q2–Q3 (mid)", "Q4 (high)")
+    )
+  )
+# Join the grouped display variable to raw EMA points
+kss_tat_plot_data <- kss_tat_data |>
+  left_join(
+    daily_tat_groups |>
+      select(participant_day, tat_group),
+    by = "participant_day"
+  ) |>
+  mutate(
+    tat_group = factor(
+      tat_group,
+      levels = c("Q1 (low)", "Q2–Q3 (mid)", "Q4 (high)")
+    )
+  )
+# Use the already fitted season-adjusted KSS model
+model_kss_tat <- ema_light_adjusted$models$kss
+# Prediction grid using representative TAT250 values
+emm_kss_tat <- emmeans(
+  model_kss_tat,
+  ~ duration_above_250 | time_c,
+  at = list(
+    time_c = time_values - 13,
+    duration_above_250 = tat_group_values$duration_above_250
+  )
+)
+emm_kss_tat_df <- as.data.frame(emm_kss_tat) |>
+  mutate(time = time_c + 13) |>
+  left_join(
+    tat_group_values,
+    by = "duration_above_250"
+  )
+plotKss_tat <- ggplot(
+  kss_tat_plot_data,
+  aes(x = time_c + 13, y = kss, color = tat_group)
+) +
+  geom_point(alpha = 0.14, size = 1) +
+  geom_ribbon(
+    data = emm_kss_tat_df,
+    aes(x = time, ymin = lower.CL, ymax = upper.CL, fill = tat_group),
+    alpha = 0.18,
+    inherit.aes = FALSE
+  ) +
+  geom_line(
+    data = emm_kss_tat_df,
+    aes(x = time, y = emmean, color = tat_group),
+    linewidth = 1.2,
+    inherit.aes = FALSE
+  ) +
+  scale_color_manual(
+    values = c(
+      "Q1 (low)" = "#d95f02",
+      "Q2–Q3 (mid)" = "#7570b3",
+      "Q4 (high)" = "#1b9e77"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Q1 (low)" = "#d95f02",
+      "Q2–Q3 (mid)" = "#7570b3",
+      "Q4 (high)" = "#1b9e77"
+    )
+  ) +
+  scale_x_continuous(breaks = seq(6, 24, 2)) +
+  scale_y_continuous(breaks = 1:10) +
+  coord_cartesian(xlim = c(6, 24), ylim = c(1, 10)) +
+  labs(
+    x = "Time of day",
+    y = "KSS score",
+    color = "Daily TAT250",
+    fill = "Daily TAT250"
+  ) +
+  theme_fig()
+# COMBINE PANELS
+Figure_KSS_energetic <- (
+  plotKss_season |
+  plotEnergetic_season |
+  plotKss_tat
+) +
+  plot_layout(widths = c(1, 1, 1.05)) +
+  plot_annotation(tag_levels = "A") &
+  theme(
+    plot.tag = element_text(face = "bold", size = 14),
+    plot.tag.position = c(0.01, 0.99)
+  )
+print(Figure_KSS_energetic)
+# Save plot
+ggsave(
+  filename = "Figure-KSS and energetic.png",
+  plot = Figure_KSS_energetic,
+  width = 36,
+  height = 13,
+  units = "cm",
+  dpi = 300,
+  bg = "white"
+)
+
+# 80% power sensitivity analyses ----------
+
+# Morning KSS: previous-day TAT250
+power_morning <- sleep_previous_light |>
+  ungroup() |>
+  select(Id, season, kss_morning, duration_above_250) |>
+  drop_na() |>
+  mutate(
+    Id = factor(Id),
+    season = factor(season),
+    tat_z = as.numeric(scale(duration_above_250)),
+    kss_z = as.numeric(scale(kss_morning))
+  )
+
+model_morning_power <- lmerTest::lmer(
+  kss_z ~ tat_z + season + (1 | Id),
+  data = power_morning
+)
+
+# Momentary KSS: daily TAT250
+power_ema <- ema_light |>
+  ungroup() |>
+  select(
+    Id, participant_day, season, time_c,
+    kss, duration_above_250
+  ) |>
+  drop_na()
+
+# Standardize daily TAT250 using unique participant-days
+daily_tat <- power_ema |>
+  distinct(participant_day, duration_above_250) |>
+  pull(duration_above_250)
+
+power_ema <- power_ema |>
+  mutate(
+    Id = factor(Id),
+    participant_day = factor(participant_day),
+    season = factor(season),
+    tat_z = (duration_above_250 - mean(daily_tat)) / sd(daily_tat),
+    kss_z = as.numeric(scale(kss))
+  )
+
+model_ema_power <- lmerTest::lmer(
+  kss_z ~ (time_c + I(time_c^2)) * tat_z + season +
+    (1 | Id) + (1 | participant_day),
+  data = power_ema
+)
+
+# Extract uncertainty for the morning KSS coefficient
+morning_coef <- summary(model_morning_power)$coefficients
+
+# Extract uncertainty for the three-coefficient EMA joint test
+ema_coef_names <- names(lme4::fixef(model_ema_power))
+ema_idx <- grep("tat_z", ema_coef_names, fixed = TRUE)
+
+stopifnot(length(ema_idx) == 3)
+
+L <- diag(length(ema_coef_names))[ema_idx, , drop = FALSE]
+
+ema_joint <- lmerTest::contestMD(
+  model_ema_power,
+  L = L,
+  ddf = "Satterthwaite"
+)
+
+V <- as.matrix(vcov(model_ema_power))[ema_idx, ema_idx, drop = FALSE]
+w <- as.numeric(ema_coef_names[ema_idx] == "tat_z")
+
+# Sensitivity-analysis inputs
+power_specs <- list(
+  "Morning KSS" = list(
+    type = "t",
+    n = n_distinct(power_morning$Id),
+    observations = nrow(power_morning),
+    days = NA_integer_,
+    df2 = morning_coef["tat_z", "df"],
+    se = morning_coef["tat_z", "Std. Error"]
+  ),
+  "Momentary KSS" = list(
+    type = "F",
+    n = n_distinct(power_ema$Id),
+    observations = nrow(power_ema),
+    days = n_distinct(power_ema$participant_day),
+    df1 = as.numeric(ema_joint$NumDF),
+    df2 = as.numeric(ema_joint$DenDF),
+    information = as.numeric(t(w) %*% solve(V, w))
+  )
+)
+
+# Approximate power for a standardized association
+power_at <- function(n, beta, spec, alpha = 0.05) {
+
+  ratio <- n / spec$n
+  df2 <- spec$df2 * ratio
+
+  if (spec$type == "t") {
+    delta <- beta * sqrt(ratio) / spec$se
+    critical <- qt(1 - alpha / 2, df2)
+
+    pt(-critical, df2, ncp = delta) +
+      pt(critical, df2, ncp = delta, lower.tail = FALSE)
+
+  } else {
+    ncp <- beta^2 * spec$information * ratio
+    critical <- qf(1 - alpha, spec$df1, df2)
+
+    pf(
+      critical,
+      spec$df1,
+      df2,
+      ncp = ncp,
+      lower.tail = FALSE
+    )
+  }
+}
+
+# Minimum detectable standardized effect at 80% power
+find_mde80 <- function(spec, alpha = 0.05) {
+  uniroot(
+    \(beta) power_at(spec$n, beta, spec, alpha) - 0.80,
+    interval = c(0, 5)
+  )$root
+}
+
+# Participants required for 80% power
+find_n80 <- function(beta, spec, alpha = 0.05,
+                     max_n = 500) {
+
+  if (power_at(spec$n, beta, spec, alpha) >= 0.80) {
+    return(spec$n)
+  }
+
+  if (power_at(max_n, beta, spec, alpha) < 0.80) {
+    return(NA_integer_)
+  }
+
+  ceiling(uniroot(
+    \(n) power_at(n, beta, spec, alpha) - 0.80,
+    interval = c(spec$n, max_n)
+  )$root)
+}
+
+# Results at nominal and conservative multiplicity thresholds
+power_results <- purrr::imap_dfr(
+  power_specs,
+  \(spec, analysis) {
+
+    alpha_values <- c(
+      "Nominal" = 0.05,
+      "Conservative" = if (analysis == "Morning KSS") {
+        0.05 / 8
+      } else {
+        0.05 / 7
+      }
+    )
+
+    purrr::imap_dfr(
+      alpha_values,
+      \(alpha, criterion) {
+        tibble(
+          analysis = analysis,
+          criterion = criterion,
+          alpha = alpha,
+          participants = spec$n,
+          observations = spec$observations,
+          participant_days = spec$days,
+          MDE_80 = find_mde80(spec, alpha),
+          N_for_beta_0.20 = find_n80(0.20, spec, alpha),
+          N_for_beta_0.50 = find_n80(0.50, spec, alpha)
+        )
+      }
+    )
+  }
+)
+
+# Print results in knitted document
+power_results |>
+  gt() |>
+  fmt_number(
+    columns = c(alpha, MDE_80),
+    decimals = 3
+  ) |>
+  cols_label(
+    analysis = "Analysis",
+    criterion = "Threshold",
+    alpha = "Alpha",
+    participants = "Current N",
+    observations = "Observations",
+    participant_days = "Participant-days",
+    MDE_80 = "80% MDE",
+    N_for_beta_0.20 = "N for β = 0.20",
+    N_for_beta_0.50 = "N for β = 0.50"
+  ) |>
+  tab_header(
+    title = "Power sensitivity analyses for KSS"
+  ) |>
+  tab_source_note(
+    source_note = paste(
+      "MDE and beta are standardized coefficients.",
+      "N refers to participants, assuming similar repeated measurements",
+      "per participant. Estimates use noncentral t/F approximations",
+      "and approximate scaling of model uncertainty with sample size.",
+      "Conservative thresholds use Bonferroni correction",
+      "(8 sleep or 7 EMA outcomes), not exact BH-FDR power.",
+      "Missing N indicates that 80% power was not reached",
+      "within 500 participants."
+    )
+  )
 
 ```
 
@@ -2234,10 +4087,10 @@ print(plotElated)
 # Theme coding table (17 participants)
 themes_tbl <- tribble(
   ~row_id,
-  ~health, ~child_development, ~positive_mood, ~cognitive_performance, ~work_motivation, 
-  ~fatigue, ~alert_sleep_inertia, ~sleep_biological_clock, ~security, 
-  ~morning_darkness, ~winter_effect, 
-  ~morning_artificial_light_usage, ~loss_of_day_night_sense, 
+  ~health, ~child_development, ~positive_mood, ~cognitive_performance, ~work_motivation,
+  ~fatigue, ~alert_sleep_inertia, ~sleep_biological_clock, ~security,
+  ~morning_darkness, ~winter_effect,
+  ~morning_artificial_light_usage, ~loss_of_day_night_sense,
   ~not_energy_save_more_electrical_light, ~evening_sunlight_not_important_late_work,
   ~wrong_meridian_selected_geographically,
 
@@ -2354,31 +4207,49 @@ plotQual <-
   )
 plotQual
 
-# Combined panel
-P_panel <- (
-  (plotKss | plotElated) /
-    free(plotQual, side = "l")
-) +
-  plot_layout(
-    heights = c(1, 1.25)
+# Adjust plot
+plotQual_fixed <- plotQual +
+  scale_x_discrete(
+    position = "bottom",
+    labels = \(x) stringr::str_wrap(x, width = 14)
   ) +
-  plot_annotation(tag_levels = "A") &
+  scale_y_discrete(
+    labels = \(x) stringr::str_wrap(x, width = 32)
+  ) +
+  labs(y = NULL) +
   theme(
-    axis.title.y = element_text(size = 12),
-    plot.tag = element_text(face = "bold", size = 14)
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      vjust = 1,
+      size = 8
+    ),
+    axis.text.y = element_text(
+      size = 9,
+      lineheight = 0.9
+    ),
+    axis.title = element_text(size = 12),
+    plot.title = element_text(
+      size = 12,
+      hjust = 0.5
+    ),
+    legend.position = "bottom",
+    legend.title = element_text(size = 10),
+    legend.text = element_text(size = 9),
+    plot.margin = margin(5, 5, 5, 8)
   )
-P_panel
 
-# Save
+# Save qualitative figure separately for supplement
 ggsave(
-  filename = "Figure-KSS Elated and qualitative.png", 
-  plot = P_panel,
-  width = 30,
-  height = 30,
+  filename = "Figure-qualitative.png",
+  plot = plotQual_fixed,
+  width = 22,
+  height = 14,
   units = "cm",
-  dpi = 300
+  dpi = 300,
+  bg = "white"
 )
 
+print(plotQual_fixed)
+
 ```
-
-

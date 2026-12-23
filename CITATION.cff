@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "Please cite the Scientific Reports article when using this analysis."
+title: "Melanopic light exposure patterns and lived experience under permanent daylight-saving time in Türkiye — analysis code"
+type: software
+repository-code: "https://github.com/translational-chronobiology-lab/DST_Turkiye"
+authors:
+  - family-names: Didikoglu
+    given-names: Altug
+    orcid: "https://orcid.org/0000-0002-5582-6956"
+preferred-citation:
+  type: article
+  title: "Melanopic light exposure patterns and lived experience under permanent daylight-saving time in Türkiye"
+  journal: Scientific Reports
+  year: 2026
+  doi: "10.1038/s41598-026-85286-1"
+  authors:
+    - family-names: Eren
+      given-names: Melike Cansel
+    - family-names: Celik
+      given-names: Meric
+    - family-names: Akgun
+      given-names: Sena Gulsum
+    - family-names: Gemici
+      given-names: Burcu
+    - family-names: Kaptan
+      given-names: Safa Kemal
+    - family-names: Ozen Dursun
+      given-names: Busra
+    - family-names: Didikoglu
+      given-names: Altug
