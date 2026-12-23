@@ -68,20 +68,9 @@ The analysis uses local time in `Europe/Istanbul`. Each participant’s recordin
 
 ## Reproduce the analysis
 
-1. Download and extract the repository or clone it. Open the repository root in a fresh R session with Pandoc available (included in RStudio).
-2. Run the commands below. The first render needs internet access for package installation and MeLiDos downloads. Allow several GB of free memory and disk space.
-3. Open the newly rendered HTML and check the sample sizes above.
-
-```r
-install.packages(c("remotes", "rmarkdown"), repos = "https://cloud.r-project.org")
-remotes::install_github(
-  "MeLiDosProject/melidosData@39b95772e6308c7e486483270bdafffda0ce65a4",
-  upgrade = "never"
-)
-rmarkdown::render("DST_Turkiye.Rmd")
-```
-
-The setup chunk installs missing CRAN packages. On the first run, §3 combines both cohorts and creates `data/DST_cleaned.RData` locally (about 1 GB). Subsequent renders reuse this file. Move it out of `data/` before rebuilding after changes to inputs or preprocessing. Rendering also writes figures and model diagnostics locally. To export additional Word and PNG tables, set `options(dst.export_tables = TRUE)` before rendering with Chrome or Chromium installed.
+1. Download and extract the repository or clone it.
+2. The first render needs internet access for package installation and MeLiDos downloads. Allow several GB of free memory and disk space.
+3. The setup chunk installs missing CRAN packages. On the first run, §3 combines both cohorts and creates `data/DST_cleaned.RData` locally (about 1 GB). Subsequent renders reuse this file. Move it out of `data/` before rebuilding after changes to inputs or preprocessing. Rendering also writes figures and model diagnostics locally.
 
 <details>
 <summary><strong>Software versions and data provenance</strong></summary>
